@@ -4,7 +4,7 @@ Transmita a janela de um aplicativo Windows para outro computador na mesma
 rede e controle-o com teclado e mouse. **Host** é o PC que executa o
 aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.
 
-> **Pré-release v0.1.2:** os executáveis foram gerados e abriram nos testes
+> **Pré-release v0.1.3:** os executáveis foram gerados e abriram nos testes
 > automatizados em Windows. A transmissão com um aplicativo real ainda não
 > foi validada. Consulte as [limitações](docs/limitations.md).
 
@@ -31,7 +31,7 @@ EXEs, não é necessário instalar Python.
 ## 1. Baixe e extraia
 
 Baixe `DesktopRemotePlay-Windows-x64.zip` nos **Assets** do
-[release v0.1.2](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.2)
+[release v0.1.3](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.3)
 e extraia a pasta nos dois computadores.
 
 | Arquivo | Para que serve |
@@ -91,6 +91,19 @@ conectar. Não encaminhe a porta `47990` diretamente para a internet.
 
 No **outro PC**, abra o PowerShell na pasta que contém o client EXE e
 substitua IP, fingerprint e PIN pelos valores mostrados no host:
+
+Para testar a conexão **sem enviar PIN ou token**, use o novo comando `probe`
+antes de parear. Ele confirma que o TCP/TLS chegou ao host e que o
+certificado corresponde ao fingerprint informado:
+
+```powershell
+.\DesktopRemotePlayClient.exe probe --host 192.168.1.20 --fingerprint COLE_AQUI_OS_64_CARACTERES_HEX
+```
+
+Para um cliente **em outra rede**, substitua `--host` pelo IP da VPN do
+host. Um IP público só funcionará com encaminhamento de porta no roteador
+e firewall configurado; esta versão não foi validada para exposição direta
+à internet. `probe` testa acesso e certificado, não testa pareamento ou vídeo.
 
 ```powershell
 .\DesktopRemotePlayClient.exe pair --host 192.168.1.20 --fingerprint COLE_AQUI_OS_64_CARACTERES_HEX --pin 012345
@@ -159,6 +172,7 @@ pastas. Se perder a identidade TLS do host, pareie os clientes novamente.
 | --- | --- |
 | `ffmpeg was not found in PATH` | Instale FFmpeg nos dois PCs e abra um novo PowerShell. |
 | Falha de conexão | IP de `ipconfig`, valor de `--bind`, porta, terminal do host e firewall da rede privada. |
+| Timeout usando o IP público | Execute `probe` de outra rede; confira encaminhamento TCP 47990 ao IP local do host e CGNAT. Prefira VPN. |
 | Pareamento recusado | Reinicie `serve --pair`; confira o PIN de seis dígitos e o prazo de cinco minutos. |
 | `Host fingerprint mismatch` | Compare o SHA-256 com o terminal do host. Não envie o PIN até confirmar. |
 | `pair with this host first` | Faça `pair` com o mesmo IP e porta usados em `play`. |
