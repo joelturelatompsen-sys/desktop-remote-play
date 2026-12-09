@@ -9,35 +9,43 @@ from security.identity import ensure_identity
 
 
 class ClientConnectionTests(unittest.TestCase):
-    def test_tls_pin_accepts_host_and_rejects_wrong_host(self):
+    def _exercise(self, expected_matches):
         with tempfile.TemporaryDirectory() as directory:
             cert, key, fingerprint = ensure_identity(directory)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert, key)
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
-                listener.listen(2)
+                listener.listen(1)
                 listener.settimeout(5)
+                received = []
 
                 def serve():
-                    for _ in range(2):
-                        raw, _ = listener.accept()
-                        with context.wrap_socket(raw, server_side=True) as conn:
-                            conn.settimeout(5)
-                            try:
-                                data = conn.recv(1)
-                            except OSError:
-                                data = b""  # Client may close without TLS close_notify.
-                            self.assertEqual(data, b"")  # No PIN or token is sent.
+                    raw, _ = listener.accept()
+                    with context.wrap_socket(raw, server_side=True) as conn:
+                        conn.settimeout(5)
+                        try:
+                            received.append(conn.recv(1))
+                        except OSError:  # Closing TLS without close_notify varies by OS.
+                            received.append(b"")
 
                 thread = threading.Thread(target=serve)
                 thread.start()
-                with connect("127.0.0.1", listener.getsockname()[1], fingerprint):
-                    pass
-                with self.assertRaises(ssl.SSLError):
-                    connect("127.0.0.1", listener.getsockname()[1], "0" * 64)
+                if expected_matches:
+                    with connect("127.0.0.1", listener.getsockname()[1], fingerprint):
+                        pass
+                else:
+                    with self.assertRaises(ssl.SSLError):
+                        connect("127.0.0.1", listener.getsockname()[1], "0" * 64)
                 thread.join(timeout=6)
                 self.assertFalse(thread.is_alive())
+                self.assertEqual(received, [b""])  # Never sent PIN or token.
+
+    def test_valid_host_certificate(self):
+        self._exercise(True)
+
+    def test_wrong_host_certificate_is_rejected(self):
+        self._exercise(False)
 
 
 if __name__ == "__main__":
