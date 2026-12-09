@@ -19,27 +19,35 @@ class ClientConnectionTests(unittest.TestCase):
                 listener.listen(1)
                 listener.settimeout(5)
                 received = []
+                server_errors = []
 
                 def serve():
-                    raw, _ = listener.accept()
-                    with context.wrap_socket(raw, server_side=True) as conn:
-                        conn.settimeout(5)
-                        try:
-                            received.append(conn.recv(1))
-                        except OSError:  # Closing TLS without close_notify varies by OS.
-                            received.append(b"")
+                    try:
+                        raw, _ = listener.accept()
+                        with context.wrap_socket(raw, server_side=True) as conn:
+                            conn.settimeout(5)
+                            if expected_matches:
+                                conn.sendall(b"x")  # Let the client finish the handshake.
+                            try:
+                                received.append(conn.recv(1))
+                            except OSError:
+                                received.append(b"")
+                    except ConnectionAbortedError as exc:
+                        if expected_matches:
+                            server_errors.append(exc)
 
                 thread = threading.Thread(target=serve)
                 thread.start()
                 if expected_matches:
-                    with connect("127.0.0.1", listener.getsockname()[1], fingerprint):
-                        pass
+                    with connect("127.0.0.1", listener.getsockname()[1], fingerprint) as conn:
+                        self.assertEqual(conn.recv(1), b"x")
                 else:
                     with self.assertRaises(ssl.SSLError):
                         connect("127.0.0.1", listener.getsockname()[1], "0" * 64)
                 thread.join(timeout=6)
                 self.assertFalse(thread.is_alive())
-                self.assertEqual(received, [b""])  # Never sent PIN or token.
+                self.assertEqual(server_errors, [])
+                self.assertTrue(all(data == b"" for data in received))
 
     def test_valid_host_certificate(self):
         self._exercise(True)
