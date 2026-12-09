@@ -1,107 +1,181 @@
 # Desktop Remote Play
 
-Open source, application-scoped remote viewing and control for Windows 10/11.
-The application executable is set locally by the host owner. The current
-milestone is a **LAN H.264 video and keyboard/mouse MVP**; see
-[limitations](docs/limitations.md) before use.
+Transmita a janela de um aplicativo Windows para outro computador na mesma
+rede e controle-o com teclado e mouse. **Host** é o PC que executa o
+aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.
 
-## Architecture
+> **Pré-release v0.1.1:** os executáveis foram gerados e abriram nos testes
+> automatizados em Windows. A transmissão com um aplicativo real ainda não
+> foi validada. Consulte as [limitações](docs/limitations.md).
 
-| Component | Current implementation | Dependency |
-| --- | --- | --- |
-| Host | Allowlisted executable, process/window discovery, one remote session | Python 3.12, psutil, Windows user32 |
-| Capture / encoder | Selected HWND → scaled H.264 MPEG-TS | FFmpeg `gdigrab`, `libx264` |
-| Network / security | Framed stream over TLS, pinned host certificate, short-lived pairing PIN, revocable client tokens | Python `ssl`, cryptography |
-| Client / decoder | Resizable native viewer, latest-frame display, keyboard and mouse | FFmpeg, pygame |
-| Shared core | Bounded message framing and validation | Python standard library |
+## Requisitos
 
-We use TLS over TCP for the first LAN build to provide a small transport with
-reliable authentication. TCP retransmits lost video and can add latency; a
-future real-time transport must address this. No cloud service is required.
-See [protocol.md](docs/protocol.md) and [architecture.md](docs/architecture.md).
+- Windows 10/11 x64 nos dois PCs, conectados à mesma rede local.
+- Uma janela visível do aplicativo no PC host. Para receber comandos, ela
+  precisa estar em primeiro plano no host.
+- **FFmpeg nos dois PCs**, com `gdigrab` e `libx264`; `ffmpeg.exe` precisa
+  estar no `PATH`. Os EXEs incluem Python e as bibliotecas do projeto, mas
+  não incluem FFmpeg.
 
-## Install on each Windows machine
-
-Install Python 3.12 and an FFmpeg build with `gdigrab` and `libx264`; put
-`ffmpeg.exe` on PATH. In PowerShell from the repository root:
+Após instalar FFmpeg, abra um **novo** PowerShell e confira:
 
 ```powershell
-.\scripts\setup-windows.ps1
+ffmpeg -version
+ffmpeg -hide_banner -devices | Select-String gdigrab
 ffmpeg -hide_banner -encoders | Select-String libx264
 ```
 
-The host must run in the **signed-in desktop user session**, where the target
-window is visible. An elevated target application may require matching
-permissions; this project does not bypass Windows input permissions.
+Se os comandos falharem, corrija o `PATH` antes de prosseguir. Ao usar os
+EXEs, não é necessário instalar Python.
 
-## Configure and start the host
+## 1. Baixe e extraia
 
-Use the exact path of the executable to allow remote launch of **only that
-program**:
+Baixe `DesktopRemotePlay-Windows-x64.zip` nos **Assets** do
+[release v0.1.1](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.1)
+e extraia a pasta nos dois computadores.
+
+| Arquivo | Para que serve |
+| --- | --- |
+| `DesktopRemotePlayHost.exe` | Configura o aplicativo permitido e inicia o servidor no host. |
+| `DesktopRemotePlayClient.exe` | Pareia, mostra o vídeo e envia comandos no cliente. |
+| `README-WINDOWS.md` | Guia resumido incluído no pacote. |
+| `SHA256SUMS.txt` | Hashes SHA-256 dos dois EXEs. |
+
+Os executáveis não são assinados digitalmente e não há instalador. Em cada
+PC, abra a pasta extraída no Explorador de Arquivos, digite `powershell` na
+barra de endereço e pressione Enter. Os comandos abaixo começam com `.\`
+para executar o arquivo da pasta atual.
+
+## 2. Configure e inicie o host
+
+No PC host, execute `ipconfig` para descobrir o IPv4 da sua conexão Ethernet
+ou Wi-Fi. No exemplo usamos `192.168.1.20`. Substitua o caminho abaixo pelo
+caminho completo do **aplicativo que deseja transmitir**:
 
 ```powershell
-.\.venv\Scripts\python.exe -m host.main configure --exe "C:\Apps\Example\Example.exe"
+.\DesktopRemotePlayHost.exe configure --exe "C:\Apps\MeuAplicativo\MeuAplicativo.exe"
+.\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
+```
+
+O primeiro comando autoriza **apenas esse executável**. O segundo inicia o
+servidor na porta TCP `47990`. **Deixe o terminal do host aberto.** Ele
+mostrará o `SHA-256 fingerprint` do certificado e um PIN temporário de seis
+dígitos, válido por cinco minutos e para um único pareamento. Copie os dados
+do próprio terminal do host; preserve zeros iniciais do PIN.
+
+Quando o Firewall do Windows perguntar, permita acesso apenas em **redes
+privadas**. Sem `--bind`, o host escuta em `127.0.0.1` e outro PC não consegue
+conectar. Não encaminhe a porta `47990` diretamente para a internet.
+
+## 3. Pareie o cliente
+
+No **outro PC**, abra o PowerShell na pasta que contém o client EXE e
+substitua IP, fingerprint e PIN pelos valores mostrados no host:
+
+```powershell
+.\DesktopRemotePlayClient.exe pair --host 192.168.1.20 --fingerprint COLE_AQUI_OS_64_CARACTERES_HEX --pin 012345
+```
+
+O cliente confere o fingerprint **antes de enviar o PIN**. Compare esse
+valor com o terminal do host por um meio confiável. A mensagem
+`Paired successfully` confirma que a credencial foi salva localmente. Para
+um novo dispositivo, reinicie o servidor com `--pair` e use o novo PIN.
+
+## 4. Assista e controle
+
+Com o host ainda aberto, no cliente execute:
+
+```powershell
+.\DesktopRemotePlayClient.exe play --host 192.168.1.20
+```
+
+Depois da autenticação, o host procura o aplicativo configurado, inicia-o
+se necessário e aguarda até dez segundos por uma janela visível. O cliente
+abre uma janela de vídeo redimensionável. A transmissão atual é H.264 em
+**1280 × 720, 30 FPS**. Teclado e mouse só controlam o aplicativo quando uma
+janela dele está em primeiro plano **no host**; por isso, faça o teste de
+controle em dois computadores.
+
+Feche a janela do cliente ou pressione **Ctrl+F12** para desconectar. Isso
+não fecha o aplicativo no host. Para parar o servidor, pressione **Ctrl+C**
+no terminal do host.
+
+### Conexões seguintes
+
+Não é preciso parear a cada uso. No host, execute:
+
+```powershell
+.\DesktopRemotePlayHost.exe serve --bind 192.168.1.20
+```
+
+No cliente, execute:
+
+```powershell
+.\DesktopRemotePlayClient.exe play --host 192.168.1.20
+```
+
+Se você escolher outra porta, use o mesmo valor nos comandos `serve`, `pair`
+e `play`, por exemplo `--port 47991`. O cliente associa o pareamento ao IP e
+à porta; se mudar o IP do host, pareie novamente.
+
+## Dispositivos autorizados
+
+Em outro PowerShell no host, liste os identificadores e revogue um deles:
+
+```powershell
+.\DesktopRemotePlayHost.exe devices
+.\DesktopRemotePlayHost.exe revoke HASH_SHA256_EXIBIDO_EM_DEVICES
+```
+
+A revogação impede **novas** conexões. Desconecte uma sessão já ativa para
+encerrá-la. Os dados do host ficam em `%USERPROFILE%\DesktopRemotePlay`,
+incluindo a chave TLS; os do cliente ficam em
+`%USERPROFILE%\DesktopRemotePlayClient`, incluindo seu token. Proteja essas
+pastas. Se perder a identidade TLS do host, pareie os clientes novamente.
+
+## Problemas comuns
+
+| Sintoma | Verifique |
+| --- | --- |
+| `ffmpeg was not found in PATH` | Instale FFmpeg nos dois PCs e abra um novo PowerShell. |
+| Falha de conexão | IP de `ipconfig`, valor de `--bind`, porta, terminal do host e firewall da rede privada. |
+| Pareamento recusado | Reinicie `serve --pair`; confira o PIN de seis dígitos e o prazo de cinco minutos. |
+| `Host fingerprint mismatch` | Compare o SHA-256 com o terminal do host. Não envie o PIN até confirmar. |
+| `pair with this host first` | Faça `pair` com o mesmo IP e porta usados em `play`. |
+| Janela não aparece | Corrija o caminho em `configure` e abra o aplicativo em uma sessão visível do host. |
+| Vídeo preto ou sem controle | Algumas janelas não permitem captura; mantenha o aplicativo em primeiro plano no host. |
+| `Session already active` | Desconecte o cliente anterior: há uma sessão por vez. |
+
+Ainda não há áudio, gamepads, HDR, codificação por GPU, reconexão automática,
+descoberta de servidores ou captura de conteúdo protegido. A latência não
+foi medida em uso real. Veja [arquitetura](docs/architecture.md),
+[protocolo](docs/protocol.md) e [limitações](docs/limitations.md).
+
+## Executar a partir do código-fonte
+
+Para desenvolver, instale Python 3.12 em cada PC, clone o repositório e rode
+o script de instalação **na raiz** do projeto:
+
+```powershell
+.\scripts\setup-windows.ps1
+```
+
+No host, use os equivalentes em Python:
+
+```powershell
+.\.venv\Scripts\python.exe -m host.main configure --exe "C:\Apps\MeuAplicativo\MeuAplicativo.exe"
 .\.venv\Scripts\python.exe -m host.main serve --bind 192.168.1.20 --pair
 ```
 
-Replace the IP with the host's LAN IP. The default bind address is `127.0.0.1`
-for local testing. If Windows Firewall asks, allow access on private networks
-only. The host terminal prints a SHA-256 certificate fingerprint and a PIN
-valid for five minutes and one successful pairing. Compare the fingerprint
-with the host terminal directly before pairing; do not take it from an
-untrusted message. The target process launches on first authorized session.
-
-## Pair and connect from the client
-
-On the client computer, use the fingerprint and PIN displayed locally on the
-host. Preserve leading zeroes in the six-digit PIN:
+No cliente, também na raiz do clone:
 
 ```powershell
-.\.venv\Scripts\python.exe -m client.main pair --host 192.168.1.20 --fingerprint HOST_SHA256_HEX --pin 012345
+.\.venv\Scripts\python.exe -m client.main pair --host 192.168.1.20 --fingerprint COLE_AQUI_OS_64_CARACTERES_HEX --pin 012345
 .\.venv\Scripts\python.exe -m client.main play --host 192.168.1.20
 ```
 
-The pygame window shows the stream and sends supported keys, pointer position,
-clicks and wheel to the host. Press **Ctrl+F12** or close the window to end the
-session. Input is accepted only while an app-owned window is foreground on the
-host. The mouse is limited to the selected window's client area; keep the host
-window focused to control it.
-
-To list/revoke paired devices from the host terminal:
-
-```powershell
-.\.venv\Scripts\python.exe -m host.main devices
-.\.venv\Scripts\python.exe -m host.main revoke DEVICE_SHA256_FROM_LIST
-```
-
-After revocation, disconnect the current viewer to end its active session.
-Host data lives in `%USERPROFILE%\DesktopRemotePlay`; client credentials in
-`%USERPROFILE%\DesktopRemotePlayClient`. Protect these directories from other
-users of your computer. Do not commit their contents.
-
-## Verify and develop
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m compileall -q .
-```
-
-The [Windows executable instructions](docs/executable.md) cover the unsigned
-host and client EXEs produced by the release workflow. The EXEs bundle Python
-and project dependencies; FFmpeg remains a separate requirement. An installer
-and signed executable are not available.
-
-## Implementation plan
-
-1. **Done in source:** window-specific video capture, H.264 encoding,
-   TLS and pairing, decode/render, keyboard/mouse, allowlist, tests and docs.
-2. **Next:** test and correct the capture/input pipeline on Windows 10 and 11
-   with actual hardware; measure latency, frame pacing, and memory usage.
-3. Add process-specific audio and synchronized playback; hardware encoders,
-   GPU rendering, adaptive bitrate, and higher resolutions/frame rates.
-4. Add graphical host settings and client launcher, controllers, mDNS,
-   reconnect, and a real-time media transport.
-5. Validate VPN/Internet connectivity, package installers, and run extended
-   security and stability testing.
-
-Performance targets such as 1080p60 and <50 ms have **not** been measured.
+Testes de código: `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+O build dos EXEs está em
+[`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
+Os testes automáticos de abertura dos EXEs não substituem uma sessão real
+de transmissão em PCs Windows.
