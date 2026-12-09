@@ -44,6 +44,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Host failed to launch' }
           & .\dist\DesktopRemotePlayClient.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Client failed to launch' }
+          & .\dist\DesktopRemotePlayClient.exe probe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Client connection probe command failed to launch' }
           & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" configure --exe "$env:WINDIR\System32\notepad.exe" --capture-exe "$env:WINDIR\System32\notepad.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Host configuration failed' }
           & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" devices
