@@ -16,6 +16,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     configure = sub.add_parser("configure", help="Allow one executable")
     configure.add_argument("--exe", required=True)
+    configure.add_argument("--capture-exe", help="Optional executable whose window to capture after starting the launcher")
     serve = sub.add_parser("serve", help="Start the TLS server")
     serve.add_argument("--bind", default="127.0.0.1", help="Host LAN IP, or loopback for local tests")
     serve.add_argument("--port", type=int, default=47990)
@@ -30,8 +31,12 @@ def main():
         executable = os.path.realpath(args.exe)
         if not os.path.isfile(executable) or not executable.lower().endswith(".exe"):
             parser.error("--exe must be an existing Windows executable")
-        save_json(config_path, {"executable": executable})
+        capture_executable = os.path.realpath(args.capture_exe) if args.capture_exe else executable
+        if not os.path.isfile(capture_executable) or not capture_executable.lower().endswith(".exe"):
+            parser.error("--capture-exe must be an existing Windows executable")
+        save_json(config_path, {"executable": executable, "capture_executable": capture_executable})
         print(f"Allowed executable: {executable}")
+        print(f"Captured executable: {capture_executable}")
         return
     if args.command == "devices":
         for digest, device in load_json(args.data / "devices.json", {}).items():
@@ -51,7 +56,11 @@ def main():
         parser.error("configure an executable first")
     cert, key, fingerprint = ensure_identity(args.data)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    server = Server(args.data, executable, args.bind, args.port, cert, key, args.pair)
+    capture_executable = load_json(config_path, {}).get("capture_executable", executable)
+    if not os.path.isfile(capture_executable):
+        parser.error("captured executable no longer exists; configure again")
+    server = Server(args.data, executable, args.bind, args.port, cert, key, args.pair,
+                    capture_executable=capture_executable)
     print("Host certificate SHA-256 fingerprint:", fingerprint, flush=True)
     if server.pin:
         print("One-time PIN (valid 5 minutes):", server.pin, flush=True)
