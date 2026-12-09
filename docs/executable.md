@@ -32,6 +32,17 @@ The host currently requires Windows 10/11 and a visible desktop session.
    .\DesktopRemotePlayClient.exe play --host 192.168.1.20
    ```
 
+   Before pairing, you can test TCP/TLS and the pinned host certificate
+   without sending credentials:
+
+   ```powershell
+   .\DesktopRemotePlayClient.exe probe --host 192.168.1.20 --fingerprint HOST_SHA256_HEX
+   ```
+
+   For a remote client, use the host's VPN address instead of its LAN address.
+   A direct public IP requires router TCP port forwarding and is not validated
+   as safe for this pre-release.
+
 Replace the example IP, fingerprint, PIN, and application path. Only allow
 the host's private LAN address through Windows Firewall. Do not forward port
 47990 to the public Internet. The native client viewer opens after pairing.
