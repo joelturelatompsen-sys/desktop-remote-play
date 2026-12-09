@@ -1,0 +1,3 @@
+cryptography>=43,<47
+psutil>=6,<9
+pygame>=2.6,<3
