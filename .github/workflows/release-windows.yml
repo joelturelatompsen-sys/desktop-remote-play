@@ -15,7 +15,6 @@ on:
       - 'security/**'
       - 'requirements.txt'
       - 'tests/**'
-      - 'docs/executable.md'
   release:
     types: [published]
   workflow_dispatch:
@@ -45,7 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Host failed to launch' }
           & .\dist\DesktopRemotePlayClient.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Client failed to launch' }
-          & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" configure --exe "$env:WINDIR\System32\notepad.exe"
+          & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" configure --exe "$env:WINDIR\System32\notepad.exe" --capture-exe "$env:WINDIR\System32\notepad.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Host configuration failed' }
           & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" devices
           if ($LASTEXITCODE -ne 0) { throw 'Host device listing failed' }
