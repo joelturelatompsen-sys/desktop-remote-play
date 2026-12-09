@@ -51,7 +51,10 @@ def pair(args):
         raise ValueError("pair requires --fingerprint and --pin from the host terminal")
     with connect(args.host, args.port, args.fingerprint) as conn:
         send_json(conn, {"type": "pair", "pin": args.pin})
-        reply = expect_json(conn)
+        try:
+            reply = expect_json(conn)
+        except EOFError as exc:
+            raise RuntimeError("Host closed pairing: check the PIN, its five-minute expiry and the host log") from exc
         if reply.get("type") != "paired" or not isinstance(reply.get("token"), str):
             raise ProtocolError("unexpected pairing response")
     config = load_json(args.data / "clients.json", {})
@@ -59,6 +62,13 @@ def pair(args):
         "fingerprint": args.fingerprint.lower().replace(":", ""), "token": reply["token"]}
     save_json(args.data / "clients.json", config)
     print("Paired successfully. You can now run: python -m client.main play --host", args.host)
+
+
+def probe(args):
+    """Verify reachability and the pinned TLS identity without sending credentials."""
+    with connect(args.host, args.port, args.fingerprint):
+        print(f"TCP/TLS connection OK: {args.host}:{args.port}")
+        print("Host certificate fingerprint matches. No PIN or token was sent.")
 
 
 def display(conn, ready):
@@ -214,27 +224,38 @@ def main():
     parser = argparse.ArgumentParser(description="Desktop Remote Play client")
     parser.add_argument("--data", type=Path, default=Path.home() / "DesktopRemotePlayClient")
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("pair", "play"):
+    for command in ("probe", "pair", "play"):
         p = sub.add_parser(command)
         p.add_argument("--host", required=True)
         p.add_argument("--port", type=int, default=47990)
         if command == "pair":
             p.add_argument("--fingerprint", required=True)
             p.add_argument("--pin", required=True)
+        elif command == "probe":
+            p.add_argument("--fingerprint", required=True)
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
-    if args.command == "pair":
-        pair(args)
-        return
-    profile = load_json(args.data / "clients.json", {}).get(f"{args.host}:{args.port}")
-    if not profile:
-        parser.error("pair with this host first")
-    with connect(args.host, args.port, profile["fingerprint"]) as conn:
-        send_json(conn, {"type": "auth", "token": profile["token"]})
-        ready = expect_json(conn)
-        if ready.get("type") != "ready":
-            raise ProtocolError("host did not start a stream")
-        display(conn, ready)
+    try:
+        if args.command == "probe":
+            probe(args)
+        elif args.command == "pair":
+            pair(args)
+        else:
+            profile = load_json(args.data / "clients.json", {}).get(f"{args.host}:{args.port}")
+            if not profile:
+                parser.error("pair with this host first")
+            with connect(args.host, args.port, profile["fingerprint"]) as conn:
+                send_json(conn, {"type": "auth", "token": profile["token"]})
+                ready = expect_json(conn)
+                if ready.get("type") != "ready":
+                    raise ProtocolError("host did not start a stream")
+                display(conn, ready)
+    except TimeoutError:
+        parser.exit(1, f"TCP/TLS timeout connecting to {args.host}:{args.port}; check port forwarding, firewall and CGNAT\n")
+    except ConnectionRefusedError:
+        parser.exit(1, f"Connection refused at {args.host}:{args.port}; check that the host is running and listening there\n")
+    except (OSError, EOFError, RuntimeError, ProtocolError, ValueError) as exc:
+        parser.exit(1, f"Connection failed: {exc}\n")
 
 
 if __name__ == "__main__":
