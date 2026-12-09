@@ -13,6 +13,17 @@ The host currently requires Windows 10/11 and a visible desktop session.
    .\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
    ```
 
+   If the launcher starts a separate game executable, configure both paths:
+
+   ```powershell
+   .\DesktopRemotePlayHost.exe configure --exe "C:\Games\Launcher\Launcher.exe" --capture-exe "C:\Games\Game\Game.exe"
+   .\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
+   ```
+
+   Only the launcher is started by the host. The configured game process must
+   open a visible window within 30 seconds. A launcher requiring a manual
+   Play click must be operated on the host before the stream begins.
+
 3. On the client, compare the certificate fingerprint from the host terminal
    and use the temporary PIN (including leading zeros):
 
