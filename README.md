@@ -4,7 +4,7 @@ Transmita a janela de um aplicativo Windows para outro computador na mesma
 rede e controle-o com teclado e mouse. **Host** é o PC que executa o
 aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.
 
-> **Pré-release v0.1.1:** os executáveis foram gerados e abriram nos testes
+> **Pré-release v0.1.2:** os executáveis foram gerados e abriram nos testes
 > automatizados em Windows. A transmissão com um aplicativo real ainda não
 > foi validada. Consulte as [limitações](docs/limitations.md).
 
@@ -31,7 +31,7 @@ EXEs, não é necessário instalar Python.
 ## 1. Baixe e extraia
 
 Baixe `DesktopRemotePlay-Windows-x64.zip` nos **Assets** do
-[release v0.1.1](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.1)
+[release v0.1.2](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.2)
 e extraia a pasta nos dois computadores.
 
 | Arquivo | Para que serve |
@@ -62,6 +62,26 @@ servidor na porta TCP `47990`. **Deixe o terminal do host aberto.** Ele
 mostrará o `SHA-256 fingerprint` do certificado e um PIN temporário de seis
 dígitos, válido por cinco minutos e para um único pareamento. Copie os dados
 do próprio terminal do host; preserve zeros iniciais do PIN.
+
+### Se o aplicativo usa um launcher
+
+Se o launcher **tem a janela que você quer transmitir**, basta apontar
+`--exe` para o launcher. Se ele abre **outro processo com a janela do jogo**,
+informe também o `.exe` desse processo:
+
+```powershell
+.\DesktopRemotePlayHost.exe configure --exe "C:\Jogos\Launcher\Launcher.exe" --capture-exe "C:\Jogos\Game\Game.exe"
+.\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
+```
+
+O host inicia apenas `Launcher.exe`; ele procura a janela de `Game.exe`
+(ou usa o jogo se já estiver aberto) e envia os comandos para esse processo.
+O caminho de `--capture-exe` precisa existir e ter a extensão `.exe`. Sem
+essa opção, o host captura apenas a janela do executável em `--exe`, então
+**não acompanha automaticamente um jogo aberto em outro processo**. Se o
+launcher exigir clicar em **Jogar** antes de abrir o jogo, faça esse passo
+no PC host; nesta versão o cliente só recebe vídeo depois que a janela do
+processo configurado aparece, com até 30 segundos de espera.
 
 Quando o Firewall do Windows perguntar, permita acesso apenas em **redes
 privadas**. Sem `--bind`, o host escuta em `127.0.0.1` e outro PC não consegue
@@ -142,7 +162,7 @@ pastas. Se perder a identidade TLS do host, pareie os clientes novamente.
 | Pareamento recusado | Reinicie `serve --pair`; confira o PIN de seis dígitos e o prazo de cinco minutos. |
 | `Host fingerprint mismatch` | Compare o SHA-256 com o terminal do host. Não envie o PIN até confirmar. |
 | `pair with this host first` | Faça `pair` com o mesmo IP e porta usados em `play`. |
-| Janela não aparece | Corrija o caminho em `configure` e abra o aplicativo em uma sessão visível do host. |
+| Janela não aparece | Confira `configure`, use `--capture-exe` se o launcher abrir outro processo e deixe a janela visível no host. |
 | Vídeo preto ou sem controle | Algumas janelas não permitem captura; mantenha o aplicativo em primeiro plano no host. |
 | `Session already active` | Desconecte o cliente anterior: há uma sessão por vez. |
 
