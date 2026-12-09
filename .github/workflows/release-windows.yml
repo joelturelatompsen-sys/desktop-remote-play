@@ -1,0 +1,90 @@
+name: Windows executables
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-windows.yml'
+      - 'host/**'
+      - 'client/**'
+      - 'core/**'
+      - 'capture/**'
+      - 'decoder/**'
+      - 'input/**'
+      - 'network/**'
+      - 'security/**'
+      - 'requirements.txt'
+      - 'tests/**'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt 'pyinstaller>=6.11,<7'
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Package host
+        run: python -m PyInstaller --clean --noconfirm --onefile --console --paths . --name DesktopRemotePlayHost host/main.py
+      - name: Package client
+        run: python -m PyInstaller --clean --noconfirm --onefile --console --paths . --name DesktopRemotePlayClient client/main.py
+      - name: Smoke-test both executables
+        shell: pwsh
+        run: |
+          & .\dist\DesktopRemotePlayHost.exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Host failed to launch' }
+          & .\dist\DesktopRemotePlayClient.exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Client failed to launch' }
+          & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" configure --exe "$env:WINDIR\System32\notepad.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Host configuration failed' }
+          & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" devices
+          if ($LASTEXITCODE -ne 0) { throw 'Host device listing failed' }
+      - name: Prepare distribution
+        shell: pwsh
+        run: |
+          Copy-Item docs\executable.md dist\README-WINDOWS.md
+          Get-FileHash dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content dist\SHA256SUMS.txt
+          Compress-Archive -Path dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe, dist\README-WINDOWS.md, dist\SHA256SUMS.txt -DestinationPath dist\DesktopRemotePlay-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DesktopRemotePlay-Windows-x64
+          path: |
+            dist/DesktopRemotePlay-Windows-x64.zip
+            dist/DesktopRemotePlayHost.exe
+            dist/DesktopRemotePlayClient.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DesktopRemotePlay-Windows-x64
+          path: release-assets
+      - name: Attach tested executables to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG" \
+            release-assets/DesktopRemotePlayHost.exe \
+            release-assets/DesktopRemotePlayClient.exe \
+            release-assets/DesktopRemotePlay-Windows-x64.zip \
+            release-assets/SHA256SUMS.txt --clobber
