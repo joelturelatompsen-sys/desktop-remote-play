@@ -86,8 +86,10 @@ users of your computer. Do not commit their contents.
 .\.venv\Scripts\python.exe -m compileall -q .
 ```
 
-The first delivery contains source, setup script, and CI for the unit tests.
-An installer and signed executable are not available yet. Run from source.
+The [Windows executable instructions](docs/executable.md) cover the unsigned
+host and client EXEs produced by the release workflow. The EXEs bundle Python
+and project dependencies; FFmpeg remains a separate requirement. An installer
+and signed executable are not available.
 
 ## Implementation plan
 
