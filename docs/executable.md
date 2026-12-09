@@ -1,0 +1,35 @@
+# Windows x64 executables
+
+This archive contains unsigned `DesktopRemotePlayHost.exe` and
+`DesktopRemotePlayClient.exe`. It does **not** contain FFmpeg or an installer.
+The host currently requires Windows 10/11 and a visible desktop session.
+
+1. Install an FFmpeg build with `gdigrab` and `libx264`. Put `ffmpeg.exe` on
+   `PATH` on **both** computers. Verify with `ffmpeg -hide_banner -encoders`.
+2. On the host, open PowerShell in the extracted archive directory:
+
+   ```powershell
+   .\DesktopRemotePlayHost.exe configure --exe "C:\Apps\Example\Example.exe"
+   .\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
+   ```
+
+3. On the client, compare the certificate fingerprint from the host terminal
+   and use the temporary PIN (including leading zeros):
+
+   ```powershell
+   .\DesktopRemotePlayClient.exe pair --host 192.168.1.20 --fingerprint HOST_SHA256_HEX --pin 012345
+   .\DesktopRemotePlayClient.exe play --host 192.168.1.20
+   ```
+
+Replace the example IP, fingerprint, PIN, and application path. Only allow
+the host's private LAN address through Windows Firewall. Do not forward port
+47990 to the public Internet. The native client viewer opens after pairing.
+
+The Python runtime and application dependencies are bundled in the EXEs.
+FFmpeg is deliberately external. These builds are unsigned; Windows may
+display a publisher warning. Review the repository's source and the
+`SHA256SUMS.txt` file before running them.
+
+CI tests launching the EXEs and configuring an allowed Windows application.
+Actual window capture, network streaming, and input still require validation
+on real Windows desktops. No audio, gamepads, or installed service are included.
