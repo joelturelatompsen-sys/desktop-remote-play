@@ -19,9 +19,11 @@ LOG = logging.getLogger(__name__)
 
 
 class Server:
-    def __init__(self, directory, executable, bind, port, cert, key, pairing=False):
+    def __init__(self, directory, executable, bind, port, cert, key, pairing=False,
+                 capture_executable=None):
         self.directory = Path(directory)
         self.executable = os.path.realpath(executable)
+        self.capture_executable = os.path.realpath(capture_executable or executable)
         self.bind, self.port = bind, port
         self.cert, self.key = cert, key
         self.pin = f"{secrets.randbelow(1_000_000):06d}" if pairing else None
@@ -30,18 +32,24 @@ class Server:
         self.failures = {}
 
     def _window(self):
-        pid = find_process(self.executable)
-        if pid is None:
+        # A configured launcher is the only program this server starts. The
+        # capture path is an explicit second allowlist entry, never executed.
+        pid = find_process(self.capture_executable)
+        if pid is not None:
+            window = find_window(pid)
+            if window:
+                return pid, window
+        if find_process(self.executable) is None:
             subprocess.Popen([self.executable], cwd=os.path.dirname(self.executable),
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
-        for _ in range(100):
-            pid = find_process(self.executable)
+        for _ in range(300 if self.capture_executable != self.executable else 100):
+            pid = find_process(self.capture_executable)
             window = find_window(pid) if pid is not None else None
             if window:
                 return pid, window
             time.sleep(0.1)
-        raise RuntimeError("Application window did not appear within 10 seconds")
+        raise RuntimeError("Configured capture executable has no visible window (timeout)")
 
     def _allowed(self, ip):
         now = time.monotonic()
