@@ -12,11 +12,12 @@ import threading
 import time
 
 from capture.ffmpeg import start_capture
-from core.protocol import JSON, MEDIA, parse_json, recv_frame, send_frame, send_json, ProtocolError
+from core.protocol import JSON, MEDIA, AUDIO, parse_json, recv_frame, send_frame, send_json, ProtocolError
 from host.windows import dispatch, find_process, find_processes, find_window, foreground_owned, window_bounds
 from core.session import Wire
 from core.diagnostics import stop_process
 from core.quality import negotiate
+from core.audio import Loopback
 from host.windows import release_inputs, target_focused
 from security.identity import load_json, save_json, token_digest
 
@@ -26,13 +27,14 @@ LOG = logging.getLogger(__name__)
 class Server:
     def __init__(self, directory, executable, bind, port, cert, key, pairing=False,
                  capture_executable=None, capture_mode="auto", encoder="auto",
-                 max_size="2160p", max_fps=120, max_mbps=50):
+                 max_size="2160p", max_fps=120, max_mbps=50, audio_enabled=True):
         self.directory = Path(directory)
         self.executable = os.path.realpath(executable)
         self.capture_executable = os.path.realpath(capture_executable or executable)
         self.capture_mode = capture_mode
         self.encoder = encoder
         self.max_size,self.max_fps,self.max_mbps = max_size,max_fps,max_mbps
+        self.audio_enabled = audio_enabled
         self.stream_info = {}
         self.failed_encoders = set()
         self.bind, self.port = bind, port
@@ -85,6 +87,7 @@ class Server:
             raw.settimeout(15)
             raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            raw.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
             with self.auth_lock:
                 allowed = self._allowed(ip)
             if not allowed:
@@ -169,6 +172,7 @@ class Server:
 
     def _session(self, conn, hello, digest):
         process = None
+        audio = None
         wire = None
         media_thread = None
         media_stop = None
@@ -184,12 +188,19 @@ class Server:
             self.failed_encoders.clear()
             capture_backend = self.capture_mode
             self.stream_info = {"width":width,"height":height,"fps":fps,"mbps":mbps,"title":title}
-            send_json(conn, {"type": "ready", "version": 3, "width": width, "height": height,
+            audio_requested = self.audio_enabled and hello.get("audio") is True
+            send_json(conn, {"type": "ready", "audio": audio_requested, "version": 3, "width": width, "height": height,
                              "fps": fps, "title": title, "codec": "h264/mpegts"})
-            wire = Wire(conn, outgoing=128, incoming=1024).start()
+            wire = Wire(conn, outgoing=12, incoming=256).start()
 
             def halt():
-                nonlocal process, media_thread
+                nonlocal process, media_thread, audio
+                if audio:
+                    try:
+                        audio.close()
+                    except Exception:
+                        LOG.exception('Audio cleanup failed')
+                    audio = None
                 if media_stop:
                     media_stop.set()
                 if process:
@@ -203,7 +214,7 @@ class Server:
                 media_thread = None
 
             def begin():
-                nonlocal process, media_thread, media_stop, media_done, media_sent, bounds
+                nonlocal process, media_thread, media_stop, media_done, media_sent, bounds, audio
                 bounds = window_bounds(hwnd) if capture_backend == "desktop" else None
                 self.status = "Starting capture"
                 wire.submit(JSON, {"type": "status", "message": self.status}, wait=5)
@@ -218,11 +229,11 @@ class Server:
                 def pump():
                     try:
                         while not stopping.is_set() and not wire.stop.is_set():
-                            chunk = current.stdout.read(16384)
+                            chunk = current.stdout.read(4096)
                             if not chunk or stopping.is_set():
                                 break
                             # Keep TLS/control alive under temporary congestion.
-                            wire.submit(MEDIA, chunk, wait=20)
+                            wire.submit(MEDIA, chunk, wait=.75)
                             sent.set()
                     except Exception:
                         if not stopping.is_set() and not wire.stop.is_set():
@@ -233,6 +244,15 @@ class Server:
                 media_thread.start()
                 self.stream_info.update(encoder=current.encoder,capture=current.backend)
                 self.status = "Waiting for first video packet"
+                if audio_requested:
+                    try:
+                        audio = Loopback(lambda packet: wire.submit(AUDIO,packet))
+                        self.stream_info["audio"] = audio.device
+                        wire.submit(JSON,{"type":"audio_status","active":True,"message":audio.device},wait=.75)
+                    except Exception as exc:
+                        LOG.warning("WASAPI audio unavailable: %s",exc)
+                        self.stream_info["audio"] = "Unavailable: "+str(exc)[:100]
+                        wire.submit(JSON,{"type":"audio_status","active":False,"message":str(exc)[:180]},wait=.75)
 
             focused = None
             paused = False
@@ -289,7 +309,7 @@ class Server:
                     if digest not in load_json(self.directory / "devices.json", {}):
                         raise PermissionError("Device revoked")
                 try:
-                    kind, payload = wire.inbox.get(timeout=.05)
+                    kind, payload = wire.inbox.get(timeout=.005)
                 except queue.Empty:
                     continue
                 if kind != JSON:
@@ -324,6 +344,11 @@ class Server:
         finally:
             if media_stop:
                 media_stop.set()
+            if audio:
+                try:
+                    audio.close()
+                except Exception:
+                    LOG.exception('Audio cleanup failed')
             if wire:
                 wire.close()
             release_inputs(pressed_keys, pressed_buttons)

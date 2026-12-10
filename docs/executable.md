@@ -1,4 +1,4 @@
-# Desktop Remote Play 0.4 — Windows x64
+# Desktop Remote Play 0.5 — Windows x64
 
 Extraia o ZIP inteiro. Execute DesktopRemotePlayHost/DesktopRemotePlayHost.exe no PC do jogo e DesktopRemotePlayClient/DesktopRemotePlayClient.exe no notebook, sem argumentos. Mantenha as pastas _internal ao lado dos executáveis. A distribuição onedir evita a extração repetida do runtime em cada processo; não contorna políticas WDAC.
 
@@ -10,4 +10,6 @@ WinError 1455: verifique memória comprometida e arquivo de paginação em sysdm
 
 LAN: IP local do Host, TCP 47990. Internet: VPN recomendada; IPv4 público direto exige encaminhamento TCP e firewall autorizado; CGNAT pode impedir. Não desative o firewall. WDAC exige autorização do administrador ou assinatura aceita; esta build não é assinada.
 
-Ctrl+Alt+M mouse relativo, Ctrl+Alt+F tela cheia, Ctrl+Alt+S estatísticas, Ctrl+F12 sair. Protocolo 3, sem áudio/gamepad. Testes CI não substituem teste real com GPU e jogo.
+Ctrl+Alt+M mouse relativo, Ctrl+Alt+F tela cheia, Ctrl+Alt+S estatísticas, Ctrl+F12 sair. Protocolo 3, áudio PCM estéreo 48 kHz opcional, sem gamepad. Testes CI não substituem teste real com GPU e jogo.
+
+Áudio: marque Transmitir som do sistema no Host e Receber áudio no Client. WASAPI Loopback captura todos os aplicativos reproduzidos no dispositivo padrão, não o microfone. Se trocar de dispositivo de som, reconecte. O áudio PCM usa cerca de 1,54 Mbps adicionais. O volume é configurado antes de jogar. Não há sincronização A/V por timestamps; buffers independentes priorizam baixa latência. A latência real depende da GPU, da rede e do dispositivo de áudio. Em redes congestionadas, o vídeo reinicia em vez de acumular segundos de atraso.

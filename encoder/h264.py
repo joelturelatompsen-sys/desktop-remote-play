@@ -13,8 +13,9 @@ OPTIONS = {
 
 
 def arguments(name, fps, bitrate):
+    vbv = str(max(100000,int(float(bitrate[:-1])*1000000*.2))) if bitrate.endswith("M") else bitrate
     return ["-c:v", name, *OPTIONS[name], "-bf", "0", "-g", str(fps),
-            "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", bitrate,
+            "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", vbv,
             "-pix_fmt", "yuv420p"]
 
 

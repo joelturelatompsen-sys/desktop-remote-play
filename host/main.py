@@ -13,6 +13,11 @@ from security.identity import ensure_identity, load_json, save_json
 def main():
     if os.name != "nt":
         raise SystemExit("The host currently requires Windows 10/11")
+    if len(sys.argv) > 1 and sys.argv[1] == "audio-check":
+        import pyaudiowpatch as pa
+        assert hasattr(pa.PyAudio,"get_default_wasapi_loopback")
+        print("WASAPI native module import OK")
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "capture-check":
         import inspect
         import numpy
@@ -48,6 +53,7 @@ def main():
     serve.add_argument("--capture", choices=("auto", "wgc", "window", "desktop"), default="auto",
                        help="Capture the window or its visible desktop region (for games that render white with GDI window capture)")
     serve.add_argument("--encoder", choices=("auto","h264_amf","h264_nvenc","h264_qsv","libx264"), default="auto")
+    serve.add_argument("--no-audio",action="store_true",help="Disable system audio loopback")
     sub.add_parser("devices", help="List authorized device identifiers")
     revoke = sub.add_parser("revoke", help="Revoke an authorized device")
     revoke.add_argument("digest", help="SHA-256 device identifier from devices command")
@@ -87,7 +93,7 @@ def main():
     if not os.path.isfile(capture_executable):
         parser.error("captured executable no longer exists; configure again")
     server = Server(args.data, executable, args.bind, args.port, cert, key, args.pair,
-                    capture_executable=capture_executable, capture_mode=args.capture, encoder=args.encoder)
+                    capture_executable=capture_executable, capture_mode=args.capture, encoder=args.encoder,audio_enabled=not args.no_audio)
     import socket
     import psutil
     print("Host addresses (use the LAN IP on the Client):", flush=True)

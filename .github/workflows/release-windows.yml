@@ -43,9 +43,9 @@ jobs:
           python -m unittest discover -s tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Streaming tests failed' }
       - name: Package host
-        run: python -m PyInstaller --clean --noconfirm --onedir --console --paths . --collect-all windows_capture --name DesktopRemotePlayHost host/main.py
+        run: python -m PyInstaller --clean --noconfirm --onedir --console --paths . --collect-all pyaudiowpatch --collect-all windows_capture --name DesktopRemotePlayHost host/main.py
       - name: Package client
-        run: python -m PyInstaller --clean --noconfirm --onedir --console --paths . --name DesktopRemotePlayClient client/main.py
+        run: python -m PyInstaller --clean --noconfirm --onedir --console --paths . --collect-all pyaudiowpatch --name DesktopRemotePlayClient client/main.py
       - name: Smoke-test both executables
         shell: pwsh
         run: |
@@ -55,6 +55,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Host GUI failed' }
           & .\dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe gui-check
           if ($LASTEXITCODE -ne 0) { throw 'Client GUI failed' }
+          & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe audio-check
+          if ($LASTEXITCODE -ne 0) { throw 'Host WASAPI import failed' }
+          & .\dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe audio-check
+          if ($LASTEXITCODE -ne 0) { throw 'Client audio import failed' }
           & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe capture-check
           if ($LASTEXITCODE -ne 0) { throw 'Packaged WGC native dependency failed to import' }
           & .\dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe --help | Out-Null
@@ -101,7 +105,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           if [ -z "$TAG" ]; then
-            TAG="v0.4.0-preview-${GITHUB_SHA:0:7}"
+            TAG="v0.5.0-preview-${GITHUB_SHA:0:7}"
             gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "Desktop Remote Play $TAG" --notes "Windows CI build, actual TLS video integration and smoke tests passed; real GPU and WAN validation still required."
           fi
           gh release upload "$TAG" \

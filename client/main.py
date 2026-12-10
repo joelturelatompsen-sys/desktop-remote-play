@@ -12,9 +12,10 @@ import subprocess
 import threading
 import time
 
-from core.protocol import JSON, MEDIA, ProtocolError, parse_json, recv_frame, send_json
+from core.protocol import JSON, MEDIA, AUDIO, ProtocolError, parse_json, recv_frame, send_json
 from core.session import Wire, write_all
 from core.quality import SIZES
+from core.audio import Speaker, PACKET
 from core.diagnostics import configure_logging, stop_process, require_ffmpeg
 from decoder.ffmpeg import start_decoder
 from security.identity import load_json, save_json
@@ -31,6 +32,7 @@ def connect(host, port, fingerprint):
     raw = socket.create_connection((host, port), timeout=10)
     raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
     try:
         conn = context.wrap_socket(raw, server_hostname=host)
         actual = hashlib.sha256(conn.getpeercert(binary_form=True)).hexdigest()
@@ -118,14 +120,14 @@ class Playback:
         delay = 1
         failures = 0
         while not self.cancel.is_set():
-            conn = wire = video = None
+            conn = wire = video = speaker = None
             try:
                 self.status = "Connecting" if not self.reconnects else "Reconnecting"
                 conn = connect(self.args.host, self.args.port, self.profile["fingerprint"])
                 self.status = "Authenticating"
                 quality = {"size": self.args.size, "fps": self.args.fps,
                            "mbps": max(2, self.args.mbps // (2 ** min(failures, 2)))}
-                send_json(conn, {"type": "auth", "version": 3, "token": self.profile["token"], "quality": quality})
+                send_json(conn, {"type": "auth", "version": 3, "token": self.profile["token"], "quality": quality, "audio": getattr(self.args,"audio",True)})
                 while True:
                     kind, payload = recv_frame(conn)
                     if kind != JSON:
@@ -144,7 +146,7 @@ class Playback:
                 width, height = ready.get("width"), ready.get("height")
                 if type(width) is not int or type(height) is not int or not (1 <= width <= 4096 and 1 <= height <= 2160):
                     raise ProtocolError("Invalid video size")
-                wire = Wire(conn, heartbeat=True, outgoing=512, incoming=128).start()
+                wire = Wire(conn, heartbeat=True, outgoing=128, incoming=16).start()
                 with self.lock:
                     self.ready = ready
                     self.frame = None
@@ -157,7 +159,7 @@ class Playback:
                     if video and video.error:
                         raise RuntimeError(video.error)
                     try:
-                        kind, payload = wire.inbox.get(timeout=.1)
+                        kind, payload = wire.inbox.get(timeout=.02)
                     except queue.Empty:
                         if video and time.monotonic() - last_media > 35:
                             raise TimeoutError("No encoded video received for 35 seconds")
@@ -170,6 +172,11 @@ class Playback:
                         if self.frame is not None:
                             delay = 1
                             failures = 0
+                    elif kind == AUDIO:
+                        if len(payload) != PACKET:
+                            raise ProtocolError('Invalid audio packet')
+                        if speaker:
+                            speaker.feed(payload)
                     else:
                         message = parse_json(payload)
                         kind = message.get("type")
@@ -179,7 +186,23 @@ class Playback:
                             sent = message.get("sent")
                             if type(sent) in (int, float):
                                 self.rtt = max(0, (time.monotonic() - sent)*1000)
+                        elif kind == "audio_status":
+                            self.ready["audio_status"] = message.get("message","")
+                            if not message.get("active"):
+                                if speaker:
+                                    speaker.close()
+                                    speaker = None
+                            elif speaker is None and getattr(self.args,"audio",True):
+                                try:
+                                    speaker = Speaker(getattr(self.args,"volume",100))
+                                    self.ready["audio_status"] = "Ativo"
+                                except Exception as exc:
+                                    LOG.warning("Audio playback unavailable: %s",exc)
+                                    self.ready["audio_status"] = "Erro: "+str(exc)[:120]
                         elif kind in ("paused", "stream"):
+                            if speaker:
+                                speaker.close()
+                                speaker = None
                             if video:
                                 video.close()
                                 video = None
@@ -211,6 +234,11 @@ class Playback:
                     conn.close()
                 if video:
                     video.close()
+                if speaker:
+                    try:
+                        speaker.close()
+                    except Exception:
+                        LOG.exception("Audio cleanup failed")
             if self.cancel.wait(delay):
                 break
             self.reconnects += 1
@@ -223,7 +251,7 @@ class VideoDecoder:
         self.playback = playback
         self.width, self.height = width, height
         self.process = start_decoder()
-        self.queue = queue.Queue(128)
+        self.queue = queue.Queue(12)
         self.stop = threading.Event()
         self.error = None
         self.last_frame = time.monotonic()
@@ -233,10 +261,10 @@ class VideoDecoder:
             thread.start()
 
     def feed(self, data):
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + .75
         while not self.stop.is_set() and not self.playback.cancel.is_set():
             try:
-                self.queue.put(data, timeout=.1)
+                self.queue.put(data, timeout=.01)
                 return
             except queue.Full:
                 if time.monotonic() >= deadline:
@@ -300,7 +328,8 @@ class VideoDecoder:
 def display(args, profile):
     import pygame
     from input.keyboard import virtual_key
-    pygame.init()
+    pygame.display.init()
+    pygame.font.init()
     screen = pygame.display.set_mode((1280, 720), pygame.RESIZABLE)
     pygame.display.set_caption("Desktop Remote Play")
     font = pygame.font.Font(None, 26)
@@ -318,6 +347,8 @@ def display(args, profile):
     generation = -1
     local_focus = True
     next_status = 0
+    last_draw = 0
+    last_overlay = None
 
     def release():
         nonlocal captured
@@ -433,11 +464,18 @@ def display(args, profile):
             frame = session.frame
             rect = viewport()
             size = rect.size
-            if frame is not None and (frame is not last_frame or size != last_size):
+            changed = frame is not last_frame or size != last_size
+            if frame is not None and changed:
                 w, h, pixels = frame
                 surface = pygame.image.frombuffer(pixels, (w,h), "RGB")
                 scaled = pygame.transform.scale(surface, size) if size != (w,h) else surface
                 last_frame, last_size = frame, size
+            overlay = (stats,session.status,session.focused,session.generation,screen.get_size())
+            now = time.monotonic()
+            if not changed and overlay == last_overlay and now-last_draw < .1:
+                clock.tick(500)
+                continue
+            last_overlay,last_draw = overlay,now
             screen.fill((12,12,17))
             if scaled is not None:
                 screen.blit(scaled, rect.topleft)
@@ -448,12 +486,13 @@ def display(args, profile):
                     lines += [f"RTT: {rtt} | reconnects: {session.reconnects}",
                               f"{session.ready.get('width','?')}x{session.ready.get('height','?')} | target FPS {session.ready.get('fps','?')}",
                               f"Encoder: {session.ready.get('encoder','N/D')} | capture: {session.ready.get('capture','N/D')}",
+                              f"Audio: {session.ready.get('audio_status','off')}",
                               "Ctrl+Alt+M mouse | Ctrl+Alt+F fullscreen | Ctrl+F12 exit"]
                 for index, line in enumerate(lines):
                     text = font.render(line[:140], True, (255,255,255), (20,20,20))
                     screen.blit(text, (10, 10+index*26))
             pygame.display.flip()
-            clock.tick(120)
+            clock.tick(500)
     finally:
         release()
         session.cancel.set()
@@ -477,6 +516,11 @@ def resolve_profile(directory, host, port, fingerprint=None):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "audio-check":
+        import pyaudiowpatch as pa
+        assert hasattr(pa.PyAudio,"get_default_output_device_info")
+        print("Audio native module import OK")
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "gui-check":
         from ui.launcher import gui_check
         gui_check("client")
@@ -504,6 +548,8 @@ def main():
             p.add_argument("--fingerprint", help="Reuse a paired host by its verified certificate fingerprint")
             p.add_argument("--fullscreen", action="store_true")
             p.add_argument("--stats", action="store_true")
+            p.add_argument("--no-audio", dest="audio", action="store_false", default=True)
+            p.add_argument("--volume", type=int, choices=range(101), default=100)
             p.add_argument("--status-file", type=Path, help=argparse.SUPPRESS)
             p.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()

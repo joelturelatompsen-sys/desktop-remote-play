@@ -14,6 +14,7 @@ from unittest.mock import patch
 from capture.ffmpeg import Pipeline
 from client.main import Playback, pair, probe, resolve_profile
 from core.diagnostics import find_ffmpeg, monitor_stderr
+from core.audio import PACKET
 from network.server import Server
 from security.identity import ensure_identity
 
@@ -53,6 +54,26 @@ class StreamingTests(unittest.TestCase):
             focused = threading.Event()
             focused.set()
             processes = []
+            audio_received = []
+            class FakeLoopback:
+                device = 'Synthetic audio'
+                def __init__(self,send):
+                    self.stop = threading.Event()
+                    def run():
+                        while not self.stop.wait(.01):
+                            try:
+                                send(b'\x01\x00'*(PACKET//2))
+                            except (EOFError,BufferError):
+                                return
+                    self.thread = threading.Thread(target=run,daemon=True)
+                    self.thread.start()
+                def close(self):
+                    self.stop.set()
+                    self.thread.join(1)
+            class FakeSpeaker:
+                def __init__(self,volume): pass
+                def feed(self,data): audio_received.append(data)
+                def close(self): pass
             def synthetic(hwnd,w,h,fps,bitrate,**kwargs):
                 cmd = [ffmpeg,"-hide_banner","-loglevel","error","-re","-f","lavfi","-i",
                        f"testsrc2=size={w}x{h}:rate={fps}","-an","-c:v","libx264","-preset","ultrafast",
@@ -75,6 +96,8 @@ class StreamingTests(unittest.TestCase):
             with patch.object(server,"_window",return_value=(42,(123,"Test"))), \
                  patch("network.server.target_focused",side_effect=lambda *_: focused.is_set()), \
                  patch("network.server.window_bounds",return_value=(0,0,854,480)), \
+                 patch("network.server.Loopback",FakeLoopback), \
+                 patch("client.main.Speaker",FakeSpeaker), \
                  patch("network.server.start_capture",side_effect=synthetic):
                 try:
                     thread.start()
@@ -87,6 +110,8 @@ class StreamingTests(unittest.TestCase):
                     player = Playback(args,profile)
                     player.thread.start()
                     self.assertTrue(wait_for(lambda: player.frame is not None),player.status)
+                    self.assertTrue(wait_for(lambda: bool(audio_received),5),player.ready)
+                    self.assertEqual(audio_received[0],b'\x01\x00'*(PACKET//2))
                     first = player.frame
                     self.assertEqual(first[:2],(854,480))
                     self.assertGreater(len(set(first[2][::257])),8)

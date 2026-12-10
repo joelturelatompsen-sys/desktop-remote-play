@@ -18,7 +18,7 @@ from security.identity import ensure_identity, load_json, save_json
 
 def shell(title):
     root = tk.Tk()
-    root.title(title+" — v0.4")
+    root.title(title+" — v0.5")
     root.geometry("850x790")
     root.minsize(690, 520)
     style = ttk.Style(root)
@@ -40,7 +40,7 @@ def shell(title):
     canvas.bind("<Configure>",lambda event: canvas.itemconfigure(window,width=event.width))
     root.bind("<MouseWheel>",lambda event: canvas.yview_scroll(-int(event.delta/120),"units"))
     panel.columnconfigure(1, weight=1)
-    ttk.Label(panel, text=title+"  |  v0.4", font=("Segoe UI", 17, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0,14))
+    ttk.Label(panel, text=title+"  |  v0.5", font=("Segoe UI", 17, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0,14))
     return root, panel
 
 
@@ -101,6 +101,8 @@ def host_gui(directory=None,smoke=False):
     max_size = preset(panel,15,"Resolução máxima",settings.get("max_size","1080p"))
     max_fps = field(panel,16,"FPS máximo",settings.get("max_fps",60),tuple(map(str,FPS)))
     max_mbps = field(panel,17,"Bitrate máximo (Mbps)",settings.get("max_mbps",20))
+    audio_enabled = tk.BooleanVar(value=settings.get("audio_enabled",True))
+    ttk.Checkbutton(panel,text="Transmitir som do sistema (todos os aplicativos)",variable=audio_enabled).grid(row=20,column=0,columnspan=3,sticky="w")
     mem = tk.StringVar()
     ttk.Label(panel,textvariable=mem,wraplength=760).grid(row=18,column=0,columnspan=3,sticky="w")
     stream = tk.StringVar()
@@ -135,8 +137,8 @@ def host_gui(directory=None,smoke=False):
                 if not shutil.which("ffmpeg"):
                     raise RuntimeError("FFmpeg missing. Run Install-FFmpeg.ps1 or install Gyan.FFmpeg")
             save_json(directory/"host.json",{"executable":str(e.resolve()),"capture_executable":str(c.resolve())})
-            save_json(directory/"gui.json",{"bind_v3":bind.get(),"port":n,"capture":mode.get(),"encoder":encoder.get(),"max_size":size_key(max_size),"max_fps":int(max_fps.get()),"max_mbps":limit})
-            server = Server(directory,str(e),bind.get(),n,cert,key,True,capture_executable=str(c),capture_mode=mode.get(),encoder=encoder.get(),max_size=size_key(max_size),max_fps=int(max_fps.get()),max_mbps=limit)
+            save_json(directory/"gui.json",{"bind_v3":bind.get(),"port":n,"capture":mode.get(),"encoder":encoder.get(),"max_size":size_key(max_size),"max_fps":int(max_fps.get()),"max_mbps":limit,"audio_enabled":audio_enabled.get()})
+            server = Server(directory,str(e),bind.get(),n,cert,key,True,capture_executable=str(c),capture_mode=mode.get(),encoder=encoder.get(),max_size=size_key(max_size),max_fps=int(max_fps.get()),max_mbps=limit,audio_enabled=audio_enabled.get())
             state["server"] = server
             fingerprint.set(fp)
             pin.set(server.pin or "")
@@ -255,6 +257,11 @@ def client_gui(directory=None,smoke=False):
     stats = tk.BooleanVar(value=settings.get("stats",True))
     ttk.Checkbutton(panel,text="Estatísticas de vídeo",variable=stats).grid(row=8,column=2,sticky="w")
     ttk.Checkbutton(panel,text="Tela cheia",variable=full).grid(row=8,column=1,sticky="w")
+    audio = tk.BooleanVar(value=settings.get("audio",True))
+    volume = tk.DoubleVar(value=settings.get("volume",100))
+    ttk.Checkbutton(panel,text="Receber áudio do Host",variable=audio).grid(row=14,column=0,columnspan=2,sticky="w")
+    ttk.Label(panel,text="Volume (%)").grid(row=15,column=0,sticky="w")
+    tk.Scale(panel,from_=0,to=100,orient="horizontal",resolution=1,variable=volume).grid(row=15,column=1,sticky="ew")
     status = tk.StringVar(value="Pronto")
     ttk.Label(panel,textvariable=status,wraplength=600).grid(row=9,column=0,columnspan=3,sticky="w",pady=12)
     events = queue.Queue()
@@ -320,13 +327,16 @@ def client_gui(directory=None,smoke=False):
             rate = int(mbps.get())
             if not 2 <= rate <= 50:
                 raise ValueError("Bitrate must be 2–50 Mbps")
-            save_json(directory/"gui.json",{"host":a.host,"port":a.port,"size":size_key(size),"stats":stats.get(),"fps_v3":fps.get(),"mbps_v3":rate,"fullscreen":full.get()})
+            save_json(directory/"gui.json",{"host":a.host,"port":a.port,"size":size_key(size),"stats":stats.get(),"fps_v3":fps.get(),"mbps_v3":rate,"fullscreen":full.get(),"audio":audio.get(),"volume":int(volume.get())})
             command = [sys.executable] if getattr(sys,"frozen",False) else [sys.executable,"-m","client.main"]
             command += ["play","--host",a.host,"--port",str(a.port),"--size",size_key(size),"--fps",fps.get(),"--mbps",str(rate)]
             if a.fingerprint:
                 command += ["--fingerprint",a.fingerprint]
             if full.get():
                 command.append("--fullscreen")
+            if not audio.get():
+                command.append("--no-audio")
+            command += ["--volume",str(int(volume.get()))]
             cancel = Path(tempfile.gettempdir()) / ("drp-"+uuid.uuid4().hex+".stop")
             state["cancel"] = cancel
             status_path = cancel.with_suffix(".json")
@@ -361,7 +371,7 @@ def client_gui(directory=None,smoke=False):
                 if data:
                     info = data.get("ready",{})
                     rtt = data.get("rtt")
-                    status.set(f"{data.get('status')} | {info.get('width','?')}×{info.get('height','?')} | {info.get('fps','?')} FPS | {info.get('encoder','?')} | RTT: {round(rtt) if rtt is not None else 'N/D'} ms | Reconexões: {data.get('reconnects',0)}")
+                    status.set(f"{data.get('status')} | {info.get('width','?')}×{info.get('height','?')} | {info.get('fps','?')} FPS | {info.get('encoder','?')} | RTT: {round(rtt) if rtt is not None else 'N/D'} ms | Áudio: {info.get('audio_status','N/D')} | Reconexões: {data.get('reconnects',0)}")
             except OSError:
                 pass
         if viewer and viewer.poll() is not None:
