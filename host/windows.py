@@ -64,18 +64,25 @@ def find_processes(executable):
 def find_window(pid):
     found = []
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    foreground = user32.GetForegroundWindow()
 
     def visit(hwnd, _):
-        if pid_for_window(hwnd) == pid and user32.IsWindowVisible(hwnd):
-            length = user32.GetWindowTextLengthW(hwnd)
-            if length:
-                title = ctypes.create_unicode_buffer(length + 1)
-                user32.GetWindowTextW(hwnd, title, len(title))
-                found.append((hwnd, title.value))
+        if pid_for_window(hwnd) == pid and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+            rect = wintypes.RECT()
+            if user32.GetClientRect(hwnd, ctypes.byref(rect)):
+                area = (rect.right-rect.left)*(rect.bottom-rect.top)
+                if area >= 4096:
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    title = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, title, len(title))
+                    found.append((hwnd == foreground, area, hwnd, title.value or "Game"))
         return True
 
     user32.EnumWindows(callback_type(visit), 0)
-    return found[0] if found else None
+    if not found:
+        return None
+    _, _, hwnd, title = max(found)
+    return hwnd, title
 
 
 def foreground_owned(pid):

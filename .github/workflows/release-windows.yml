@@ -33,8 +33,15 @@ jobs:
           python-version: '3.12'
       - name: Install dependencies
         run: python -m pip install -r requirements.txt 'pyinstaller>=6.11,<7'
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Install FFmpeg for actual streaming integration tests
+        run: python -m pip install imageio-ffmpeg==0.6.0
+      - name: Run unit and actual TLS video integration tests
+        shell: pwsh
+        run: |
+          $env:DRP_FFMPEG = (python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          $env:DRP_REQUIRE_STREAM_TEST = '1'
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw 'Streaming tests failed' }
       - name: Package host
         run: python -m PyInstaller --clean --noconfirm --onefile --console --paths . --collect-all windows_capture --name DesktopRemotePlayHost host/main.py
       - name: Package client
@@ -56,10 +63,11 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item docs\executable.md dist\README-WINDOWS.md
+          Copy-Item scripts\Install-FFmpeg.ps1 dist\Install-FFmpeg.ps1
           Get-FileHash dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } |
             Set-Content dist\SHA256SUMS.txt
-          Compress-Archive -Path dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe, dist\README-WINDOWS.md, dist\SHA256SUMS.txt -DestinationPath dist\DesktopRemotePlay-Windows-x64.zip
+          Compress-Archive -Path dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe, dist\README-WINDOWS.md, dist\Install-FFmpeg.ps1, dist\SHA256SUMS.txt -DestinationPath dist\DesktopRemotePlay-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: DesktopRemotePlay-Windows-x64
@@ -88,8 +96,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           if [ -z "$TAG" ]; then
-            TAG="v0.2.0-preview-${GITHUB_SHA:0:7}"
-            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "Desktop Remote Play $TAG" --notes "Windows CI build and smoke tests passed; real game and Tailscale validation still required."
+            TAG="v0.3.0-preview-${GITHUB_SHA:0:7}"
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "Desktop Remote Play $TAG" --notes "Windows CI build, actual TLS video integration and smoke tests passed; real GPU and WAN validation still required."
           fi
           gh release upload "$TAG" \
             release-assets/DesktopRemotePlayHost.exe \

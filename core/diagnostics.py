@@ -27,9 +27,10 @@ def configure_logging(directory, role):
 
 def find_ffmpeg():
     root = Path(sys.executable).parent
+    local = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Microsoft" / "WinGet" / "Links" / "ffmpeg.exe"
     configured = os.environ.get("DRP_FFMPEG")
     for candidate in (configured, root / "ffmpeg.exe", root / "ffmpeg" / "bin" / "ffmpeg.exe",
-                      root / "ffmpeg" / "ffmpeg.exe"):
+                      root / "ffmpeg" / "ffmpeg.exe", local, Path.cwd() / "ffmpeg.exe"):
         if candidate and Path(candidate).is_file():
             return str(Path(candidate).resolve())
     return shutil.which("ffmpeg") or "ffmpeg"

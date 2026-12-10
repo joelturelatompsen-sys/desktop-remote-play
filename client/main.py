@@ -29,13 +29,14 @@ def connect(host, port, fingerprint):
     context.verify_mode = ssl.CERT_NONE  # Explicit fingerprint pin replaces CA trust.
     raw = socket.create_connection((host, port), timeout=10)
     raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     try:
         conn = context.wrap_socket(raw, server_hostname=host)
         actual = hashlib.sha256(conn.getpeercert(binary_form=True)).hexdigest()
         if not hmac.compare_digest(actual, expected):
             conn.close()
             raise ssl.SSLError("Host fingerprint mismatch; no credentials were sent")
-        conn.settimeout(75)
+        conn.settimeout(120)
         return conn
     except BaseException:
         raw.close()
@@ -72,7 +73,11 @@ def pair(args):
 
 def probe(args):
     """Verify reachability and the pinned TLS identity without sending credentials."""
-    with connect(args.host, args.port, args.fingerprint):
+    with connect(args.host, args.port, args.fingerprint) as conn:
+        send_json(conn, {"type": "probe"})
+        reply = expect_json(conn)
+        if reply.get("type") != "probe" or reply.get("version") != 3:
+            raise RuntimeError("Update both Host and Client to protocol 3")
         print(f"TCP/TLS connection OK: {args.host}:{args.port}")
         print("Host certificate fingerprint matches. No PIN or token was sent.")
 
@@ -110,108 +115,82 @@ class Playback:
 
     def run(self):
         delay = 1
+        failures = 0
         while not self.cancel.is_set():
-            conn = None
-            wire = None
-            decoder = None
-            reader = None
-            guard = None
-            stop = threading.Event()
+            conn = wire = video = None
             try:
                 self.status = "Connecting" if not self.reconnects else "Reconnecting"
                 conn = connect(self.args.host, self.args.port, self.profile["fingerprint"])
-                self.status = "Authenticating / starting capture"
-                send_json(conn, {"type": "auth", "version": 2, "token": self.profile["token"],
-                                 "quality": {"size": self.args.size, "fps": self.args.fps, "mbps": self.args.mbps}})
-                kind, payload = recv_frame(conn)
-                if kind != JSON:
-                    raise ProtocolError("Expected ready message")
-                ready = parse_json(payload)
-                if ready.get("type") == "error":
-                    if ready.get("code") in ("auth", "version") or "Update" in ready.get("message", ""):
-                        raise PermanentError(ready.get("message", "Authentication refused"))
-                    raise RuntimeError(ready.get("message", "Host error"))
-                if ready.get("type") != "ready" or ready.get("version") != 2:
-                    raise PermanentError("Update both Host and Client to protocol 2")
+                self.status = "Authenticating"
+                quality = {"size": self.args.size, "fps": self.args.fps,
+                           "mbps": max(2, self.args.mbps // (2 ** min(failures, 2)))}
+                send_json(conn, {"type": "auth", "version": 3, "token": self.profile["token"], "quality": quality})
+                while True:
+                    kind, payload = recv_frame(conn)
+                    if kind != JSON:
+                        raise ProtocolError("Expected ready message")
+                    ready = parse_json(payload)
+                    if ready.get("type") == "status":
+                        self.status = str(ready.get("message", "Starting"))
+                        continue
+                    if ready.get("type") == "error":
+                        if ready.get("code") in ("auth", "version"):
+                            raise PermanentError(ready.get("message", "Authentication refused"))
+                        raise RuntimeError(ready.get("message", "Host error"))
+                    break
+                if ready.get("type") != "ready" or ready.get("version") != 3:
+                    raise PermanentError("Update both Host and Client to protocol 3")
                 width, height = ready.get("width"), ready.get("height")
                 if type(width) is not int or type(height) is not int or not (1 <= width <= 4096 and 1 <= height <= 2160):
                     raise ProtocolError("Invalid video size")
-                decoder = start_decoder()
-                wire = Wire(conn, heartbeat=True, outgoing=512, incoming=64).start()
+                wire = Wire(conn, heartbeat=True, outgoing=512, incoming=128).start()
                 with self.lock:
                     self.ready = ready
                     self.frame = None
                     self.generation += 1
                     self.wire = wire
                 self.focused = False
-                self.status = "Starting video"
-
-                def read_frames():
-                    length = width * height * 3
-                    try:
-                        while not stop.is_set():
-                            buffer = bytearray(length)
-                            view = memoryview(buffer)
-                            offset = 0
-                            while offset < length:
-                                n = decoder.stdout.readinto(view[offset:])
-                                if not n:
-                                    raise EOFError("Decoder output closed")
-                                offset += n
-                            with self.lock:
-                                self.frame = (width, height, buffer)
-                            self.status = "Streaming"
-                    except Exception:
-                        if not stop.is_set():
-                            LOG.exception("Decoder output stopped")
-                    finally:
-                        stop.set()
-                        wire.stop.set()
-
-                reader = threading.Thread(target=read_frames, name="decoder-frames", daemon=True)
-                reader.start()
-                started = time.monotonic()
-                def watchdog():
-                    previous = None
-                    last_frame_at = started
-                    while not stop.wait(.1):
-                        current = self.frame
-                        if current is not previous:
-                            previous = current
-                            last_frame_at = time.monotonic()
-                        if self.cancel.is_set() or wire.stop.is_set() or time.monotonic() - last_frame_at > 15:
-                            wire.stop.set()
-                            if decoder.poll() is None:
-                                try:
-                                    decoder.terminate()
-                                except OSError:
-                                    pass
-                            return
-                guard = threading.Thread(target=watchdog, name="decoder-watchdog", daemon=True)
-                guard.start()
+                self.status = "Waiting for capture"
                 last_media = time.monotonic()
-                while not (self.cancel.is_set() or stop.is_set() or wire.stop.is_set()):
+                while not (self.cancel.is_set() or wire.stop.is_set()):
+                    if video and video.error:
+                        raise RuntimeError(video.error)
                     try:
                         kind, payload = wire.inbox.get(timeout=.1)
                     except queue.Empty:
-                        if time.monotonic() - last_media > 12:
-                            raise TimeoutError("No video received")
+                        if video and time.monotonic() - last_media > 35:
+                            raise TimeoutError("No encoded video received for 35 seconds")
                         continue
                     if kind == MEDIA:
-                        write_all(decoder.stdin, payload)
+                        if video is None:
+                            raise ProtocolError("Video arrived before stream initialization")
+                        video.feed(payload)
                         last_media = time.monotonic()
                         if self.frame is not None:
                             delay = 1
+                            failures = 0
                     else:
                         message = parse_json(payload)
-                        if message.get("type") == "focus":
+                        kind = message.get("type")
+                        if kind == "focus":
                             self.focused = message.get("active") is True
-                        elif message.get("type") == "pong":
+                        elif kind == "pong":
                             sent = message.get("sent")
                             if type(sent) in (int, float):
                                 self.rtt = max(0, (time.monotonic() - sent)*1000)
+                        elif kind in ("paused", "stream"):
+                            if video:
+                                video.close()
+                                video = None
+                            self.status = str(message.get("message", "Starting decoder"))
+                            if kind == "stream":
+                                self.ready.update(encoder=message.get("encoder"), capture=message.get("capture"))
+                                video = VideoDecoder(self, width, height)
+                                last_media = time.monotonic()
+                        elif kind == "status":
+                            self.status = str(message.get("message", "Starting"))
                 if not self.cancel.is_set():
-                    raise RuntimeError(str(wire.error or "Video or connection ended"))
+                    raise RuntimeError(str(wire.error or "Connection ended"))
             except (ssl.SSLError, PermanentError) as exc:
                 self.status = "Error: " + str(exc)
                 LOG.warning("Permanent connection error: %s", exc)
@@ -220,8 +199,8 @@ class Playback:
                 if not self.cancel.is_set():
                     self.status = "Reconnecting: " + str(exc)
                     LOG.exception("Playback interrupted")
+                    failures += 1
             finally:
-                stop.set()
                 self.focused = False
                 with self.lock:
                     self.wire = None
@@ -229,15 +208,92 @@ class Playback:
                     wire.close()
                 elif conn:
                     conn.close()
-                stop_process(decoder, "decoder")
-                if reader:
-                    reader.join(timeout=2)
-                if guard:
-                    guard.join(timeout=2)
+                if video:
+                    video.close()
             if self.cancel.wait(delay):
                 break
             self.reconnects += 1
             delay = min(delay * 2, 15)
+
+
+class VideoDecoder:
+    """Independent pipe writer and frame reader, with bounded memory and watchdog."""
+    def __init__(self, playback, width, height):
+        self.playback = playback
+        self.width, self.height = width, height
+        self.process = start_decoder()
+        self.queue = queue.Queue(128)
+        self.stop = threading.Event()
+        self.error = None
+        self.last_frame = time.monotonic()
+        self.threads = [threading.Thread(target=fn, daemon=True, name=name) for fn, name in
+                        ((self._write, "decoder-input"), (self._read, "decoder-output"), (self._watch, "decoder-watchdog"))]
+        for thread in self.threads:
+            thread.start()
+
+    def feed(self, data):
+        deadline = time.monotonic() + 25
+        while not self.stop.is_set() and not self.playback.cancel.is_set():
+            try:
+                self.queue.put(data, timeout=.1)
+                return
+            except queue.Full:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Decoder cannot keep up with video")
+        raise RuntimeError(self.error or "Decoder stopped")
+
+    def _fail(self, exc):
+        if not self.stop.is_set():
+            self.error = str(exc)
+            LOG.warning("Decoder failure: %s", exc)
+            self.stop.set()
+
+    def _write(self):
+        try:
+            while not self.stop.is_set():
+                try:
+                    data = self.queue.get(timeout=.1)
+                except queue.Empty:
+                    continue
+                write_all(self.process.stdin, data)
+        except Exception as exc:
+            self._fail(exc)
+
+    def _read(self):
+        try:
+            length = self.width * self.height * 3
+            while not self.stop.is_set():
+                buffer = bytearray(length)
+                view = memoryview(buffer)
+                offset = 0
+                while offset < length:
+                    n = self.process.stdout.readinto(view[offset:])
+                    if not n:
+                        raise EOFError("FFmpeg decoder output closed")
+                    offset += n
+                if self.stop.is_set():
+                    return
+                self.last_frame = time.monotonic()
+                with self.playback.lock:
+                    self.playback.frame = (self.width, self.height, buffer)
+                self.playback.status = "Streaming"
+        except Exception as exc:
+            self._fail(exc)
+
+    def _watch(self):
+        while not self.stop.wait(.2):
+            if time.monotonic() - self.last_frame > 35:
+                self._fail("FFmpeg produced no decoded frame for 35 seconds")
+                return
+
+    def close(self):
+        self.stop.set()
+        stop_process(self.process, "decoder")
+        for thread in self.threads:
+            thread.join(timeout=2)
+        for pipe in (self.process.stdin, self.process.stdout, self.process.stderr):
+            if pipe:
+                pipe.close()
 
 
 def display(args, profile):
@@ -401,6 +457,17 @@ def display(args, profile):
         pygame.quit()
 
 
+def resolve_profile(directory, host, port, fingerprint=None):
+    profiles = load_json(directory / "clients.json", {})
+    direct = profiles.get(f"{host}:{port}")
+    if fingerprint:
+        expected = fingerprint.lower().replace(":", "")
+        if direct and direct["fingerprint"] == expected:
+            return direct
+        return next((p for p in profiles.values() if p.get("fingerprint") == expected), None)
+    return direct
+
+
 def main():
     if len(sys.argv) == 1:
         from ui.launcher import client_gui
@@ -420,8 +487,9 @@ def main():
             p.add_argument("--fingerprint", required=True)
         else:
             p.add_argument("--size", choices=("480p", "720p", "1080p", "1440p"), default="720p")
-            p.add_argument("--fps", type=int, choices=(30,60,90,120), default=60)
-            p.add_argument("--mbps", type=int, choices=range(2,51), metavar="2-50", default=10)
+            p.add_argument("--fps", type=int, choices=(30,60,90,120), default=30)
+            p.add_argument("--mbps", type=int, choices=range(2,51), metavar="2-50", default=6)
+            p.add_argument("--fingerprint", help="Reuse a paired host by its verified certificate fingerprint")
             p.add_argument("--fullscreen", action="store_true")
             p.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -433,7 +501,7 @@ def main():
         elif args.command == "pair":
             pair(args)
         else:
-            profile = load_json(args.data / "clients.json", {}).get(f"{args.host}:{args.port}")
+            profile = resolve_profile(args.data, args.host, args.port, args.fingerprint)
             if not profile:
                 parser.error("pair with this host first")
             display(args, profile)

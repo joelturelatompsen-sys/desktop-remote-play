@@ -41,6 +41,8 @@ class Server:
         self.shutdown = threading.Event()
         self.disconnect = threading.Event()
         self.active_ip = None
+        self.status = 'Stopped'
+        self.connections = threading.BoundedSemaphore(24)
 
     def _window(self):
         # A configured launcher is the only program this server starts. The
@@ -53,14 +55,14 @@ class Server:
             subprocess.Popen([self.executable], cwd=os.path.dirname(self.executable),
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
-        for _ in range(300 if self.capture_executable != self.executable else 100):
+        for _ in range(900):
             for pid in find_processes(self.capture_executable):
                 window = find_window(pid)
                 if window:
                     return pid, window
             if self.shutdown.wait(0.1) or self.disconnect.is_set():
                 raise RuntimeError('Session cancelled')
-        raise RuntimeError("Configured capture executable has no visible window (timeout)")
+        raise RuntimeError("Configured game has no visible window after 90 seconds; open it on the Host")
 
     def _allowed(self, ip):
         now = time.monotonic()
@@ -72,6 +74,7 @@ class Server:
         with raw:
             raw.settimeout(15)
             raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             with self.auth_lock:
                 allowed = self._allowed(ip)
             if not allowed:
@@ -84,12 +87,15 @@ class Server:
                     if kind != JSON:
                         raise ProtocolError("expected authentication")
                     hello = parse_json(payload)
+                    if hello.get("type") == "probe":
+                        send_json(conn, {"type": "probe", "version": 3, "busy": self.lock.locked()})
+                        return
                     if hello.get("type") == "pair":
                         with self.auth_lock:
                             self._pair(conn, hello, ip)
                         return
-                    if hello.get("type") == "auth" and hello.get("version") != 2:
-                        send_json(conn, {"type": "error", "code": "version", "message": "Update Host and Client to protocol 2"})
+                    if hello.get("type") == "auth" and hello.get("version") != 3:
+                        send_json(conn, {"type": "error", "code": "version", "message": "Update Host and Client to protocol 3"})
                         return
                     if hello.get("type") != "auth":
                         send_json(conn, {"type": "error", "code": "auth", "message": "Authentication required"})
@@ -129,6 +135,7 @@ class Server:
     def _pair(self, conn, hello, ip):
         pin = hello.get("pin")
         if not self.pin or time.monotonic() > self.pin_expires or not isinstance(pin, str) or not hmac.compare_digest(pin, self.pin):
+            send_json(conn, {"type": "error", "code": "auth", "message": "Invalid or expired PIN; generate a new PIN on Host"})
             raise PermissionError("pairing denied")
         self.pin = None
         token = secrets.token_hex(32)
@@ -147,10 +154,15 @@ class Server:
     def _session(self, conn, hello, digest):
         process = None
         wire = None
-        thread = None
+        media_thread = None
+        media_stop = None
+        media_done = None
+        media_sent = None
         pressed_keys, pressed_buttons = set(), set()
-        stop = threading.Event()
+        bounds = None
         try:
+            self.status = "Waiting for game window"
+            send_json(conn, {"type": "status", "message": self.status})
             pid, (hwnd, title) = self._window()
             requested = hello.get("quality", {})
             if not isinstance(requested, dict):
@@ -158,55 +170,107 @@ class Server:
             sizes = {"480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)}
             size = requested.get("size")
             width, height = sizes.get(size, (1280, 720)) if isinstance(size, str) else (1280, 720)
-            fps = requested.get("fps", 60)
-            fps = fps if type(fps) is int and fps in (30, 60, 90, 120) else 60
-            mbps = requested.get("mbps", 10)
-            mbps = mbps if type(mbps) is int and 2 <= mbps <= 50 else 10
-            bounds = window_bounds(hwnd) if self.capture_mode == "desktop" else None
-            if bounds and not target_focused(pid, hwnd):
-                raise RuntimeError("Focus the authorized game before desktop capture")
-            process = start_capture(hwnd, width, height, fps, f"{mbps}M", bounds=bounds,
-                                    backend=self.capture_mode, preferred=self.encoder, pid=pid,
-                                    excluded=tuple(sorted(self.failed_encoders)))
-            send_json(conn, {"type": "ready", "version": 2, "width": width, "height": height,
-                             "fps": fps, "title": title, "codec": "h264/mpegts", "encoder": process.encoder, "capture": process.backend})
-            wire = Wire(conn, outgoing=16, incoming=1024).start()
+            fps = requested.get("fps", 30)
+            fps = fps if type(fps) is int and fps in (30, 60, 90, 120) else 30
+            mbps = requested.get("mbps", 6)
+            mbps = mbps if type(mbps) is int and 2 <= mbps <= 50 else 6
+            send_json(conn, {"type": "ready", "version": 3, "width": width, "height": height,
+                             "fps": fps, "title": title, "codec": "h264/mpegts"})
+            wire = Wire(conn, outgoing=128, incoming=1024).start()
 
-            def media_writer():
-                sent = False
-                try:
-                    while not stop.is_set() and not wire.stop.is_set():
-                        chunk = process.stdout.read(16384)
-                        if not chunk:
-                            raise EOFError("capture process ended")
-                        wire.submit(MEDIA, chunk, wait=1)
-                        sent = True
-                except Exception:
-                    if not stop.is_set():
-                        LOG.exception("Capture stream ended")
-                finally:
-                    if not sent and process.poll() not in (None,0) and process.encoder != "libx264":
-                        self.failed_encoders.add(process.encoder)
-                    stop.set()
+            def halt():
+                nonlocal process, media_thread
+                if media_stop:
+                    media_stop.set()
+                if process:
+                    stop_process(process, "capture")
+                if media_thread:
+                    media_thread.join(timeout=3)
+                    if media_thread.is_alive():
+                        wire.stop.set()
+                        raise RuntimeError("Capture writer did not stop")
+                process = None
+                media_thread = None
 
-            thread = threading.Thread(target=media_writer, name="capture-media", daemon=True)
-            thread.start()
+            def begin():
+                nonlocal process, media_thread, media_stop, media_done, media_sent, bounds
+                bounds = window_bounds(hwnd) if self.capture_mode == "desktop" else None
+                self.status = "Starting capture"
+                wire.submit(JSON, {"type": "status", "message": self.status}, wait=5)
+                process = start_capture(hwnd, width, height, fps, f"{mbps}M", bounds=bounds,
+                                        backend=self.capture_mode, preferred=self.encoder, pid=pid,
+                                        excluded=tuple(sorted(self.failed_encoders)))
+                media_stop, media_done, media_sent = threading.Event(), threading.Event(), threading.Event()
+                current, stopping, finished, sent = process, media_stop, media_done, media_sent
+                wire.submit(JSON, {"type": "stream", "encoder": current.encoder, "capture": current.backend}, wait=5)
+                LOG.info("Capture started: %s / %s %sx%s @%s %s Mbps", current.backend, current.encoder, width, height, fps, mbps)
+
+                def pump():
+                    try:
+                        while not stopping.is_set() and not wire.stop.is_set():
+                            chunk = current.stdout.read(16384)
+                            if not chunk or stopping.is_set():
+                                break
+                            # Keep TLS/control alive under temporary congestion.
+                            wire.submit(MEDIA, chunk, wait=20)
+                            sent.set()
+                    except Exception:
+                        if not stopping.is_set():
+                            LOG.exception("Capture stream ended")
+                    finally:
+                        finished.set()
+                media_thread = threading.Thread(target=pump, name="capture-media", daemon=True)
+                media_thread.start()
+                self.status = "Streaming"
+
             focused = None
-            last_check = 0
-            while not (stop.is_set() or wire.stop.is_set() or self.shutdown.is_set() or self.disconnect.is_set()):
+            paused = False
+            last_check = last_auth = 0
+            attempts = 0
+            retry_at = 0
+            while not (wire.stop.is_set() or self.shutdown.is_set() or self.disconnect.is_set()):
                 now = time.monotonic()
                 if now - last_check >= .1:
+                    last_check = now
                     current = target_focused(pid, hwnd)
                     if current != focused:
                         if not current:
                             release_inputs(pressed_keys, pressed_buttons)
                         focused = current
-                        wire.submit(JSON, {"type": "focus", "active": focused}, wait=.2)
-                    if self.capture_mode == "desktop" and not current:
-                        raise RuntimeError("Desktop-region capture paused: authorized window lost focus")
-                    if self.capture_mode == "desktop" and window_bounds(hwnd) != bounds:
-                        raise RuntimeError("Desktop capture bounds changed")
-                    last_check = now
+                        wire.submit(JSON, {"type": "focus", "active": focused}, wait=5)
+                    if self.capture_mode == "desktop" and (not current or (process and window_bounds(hwnd) != bounds)):
+                        if process:
+                            halt()
+                        if not paused:
+                            self.status = "Paused: focus the game on Host"
+                            wire.submit(JSON, {"type": "paused", "message": self.status}, wait=5)
+                            paused = True
+                    else:
+                        if process and media_done.is_set():
+                            failed = process.encoder
+                            if failed != "libx264":
+                                self.failed_encoders.add(failed)
+                            halt()
+                            attempts += 1
+                            retry_at = now + min(attempts, 5)
+                            wire.submit(JSON, {"type": "paused", "message": "Capture stopped; restarting"}, wait=5)
+                            paused = True
+                        if not process and now >= retry_at:
+                            try:
+                                begin()
+                                paused = False
+                            except Exception as exc:
+                                LOG.exception("Capture startup failed")
+                                halt()
+                                attempts += 1
+                                retry_at = now + min(attempts*2, 10)
+                                self.status = "Capture failed: " + str(exc)[:240]
+                                wire.submit(JSON, {"type": "paused", "message": self.status}, wait=5)
+                                paused = True
+                        if process and media_sent.is_set():
+                            attempts = 0
+                if now - last_auth >= 2:
+                    last_auth = now
                     if digest not in load_json(self.directory / "devices.json", {}):
                         raise PermissionError("Device revoked")
                 try:
@@ -219,13 +283,14 @@ class Server:
                 if event.get("type") == "bye":
                     break
                 if event.get("type") == "heartbeat":
-                    wire.submit(JSON, {"type": "pong", "sent": event.get("sent")}, wait=.2)
+                    wire.submit(JSON, {"type": "pong", "sent": event.get("sent")}, wait=5)
                 if event.get("type") == "input":
-                    if event.get("action") == "release":
+                    if event.get("action") == "release" or not target_focused(pid, hwnd):
                         release_inputs(pressed_keys, pressed_buttons)
                         continue
-                    if not target_focused(pid, hwnd):
-                        release_inputs(pressed_keys, pressed_buttons)
+                    if event.get("action") == "button" and event.get("down") is False and (type(event.get("button")) is not int or event.get("button") not in pressed_buttons):
+                        continue
+                    if event.get("action") == "key" and event.get("down") is False and (type(event.get("vk")) is not int or event.get("vk") not in pressed_keys):
                         continue
                     accepted = dispatch(event, pid, hwnd)
                     if accepted and event.get("action") == "key":
@@ -234,21 +299,29 @@ class Server:
                         (pressed_buttons.add if event["down"] else pressed_buttons.discard)(event["button"])
         except PermissionError:
             LOG.info("Active device revoked")
-        except Exception:
+        except Exception as exc:
             LOG.exception("Session stopped")
             if wire is None:
                 try:
-                    send_json(conn, {"type": "error", "code": "start", "message": "Unable to start capture; inspect Host log"})
+                    send_json(conn, {"type": "error", "code": "start", "message": str(exc)[:240]})
                 except OSError:
                     pass
         finally:
-            stop.set()
-            release_inputs(pressed_keys, pressed_buttons)
+            if media_stop:
+                media_stop.set()
             if wire:
                 wire.close()
+            release_inputs(pressed_keys, pressed_buttons)
             stop_process(process, "capture")
-            if thread:
-                thread.join(timeout=2)
+            if media_thread:
+                media_thread.join(timeout=3)
+            self.status = "Listening"
+
+    def _serve_client(self, sock, ip, context):
+        try:
+            self._client(sock, ip, context)
+        finally:
+            self.connections.release()
 
     def serve(self):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -258,7 +331,8 @@ class Server:
         with socket.socket(family, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((self.bind, self.port))
-            listener.listen(8)
+            listener.listen(24)
+            self.status = "Listening"
             listener.settimeout(.5)
             LOG.info("Listening on %s:%d", self.bind, self.port)
             while not self.shutdown.is_set():
@@ -266,4 +340,7 @@ class Server:
                     sock, address = listener.accept()
                 except TimeoutError:
                     continue
-                threading.Thread(target=self._client, args=(sock, address[0], context), daemon=True).start()
+                if not self.connections.acquire(blocking=False):
+                    sock.close()
+                    continue
+                threading.Thread(target=self._serve_client, args=(sock, address[0], context), daemon=True).start()

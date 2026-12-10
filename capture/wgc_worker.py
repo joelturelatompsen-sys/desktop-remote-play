@@ -36,7 +36,7 @@ def client_crop(hwnd, width, height):
 
 
 def run(hwnd, pid, width, height, fps, ready):
-    import cv2
+    import numpy as np
     from windows_capture import WindowsCapture
     from host.windows import pid_for_window, user32, enable_dpi
     enable_dpi()
@@ -57,7 +57,9 @@ def run(hwnd, pid, width, height, fps, ready):
             x,y,r,b = client_crop(hwnd,frame.width,frame.height)
             image = frame.frame_buffer[y:b,x:r]
             if (r-x,b-y) != (width,height):
-                image = cv2.resize(image,(width,height),interpolation=cv2.INTER_LINEAR)
+                ys = np.arange(height, dtype=np.intp) * (b-y) // height
+                xs = np.arange(width, dtype=np.intp) * (r-x) // width
+                image = image[ys[:,None], xs[None,:]]
             data = image.tobytes()
             try:
                 frames.put_nowait(data)

@@ -1,57 +1,11 @@
-# Windows x64 executables
+# Desktop Remote Play 0.3 - Windows x64
 
-This archive contains unsigned `DesktopRemotePlayHost.exe` and
-`DesktopRemotePlayClient.exe`. It does **not** contain FFmpeg or an installer.
-The host currently requires Windows 10/11 and a visible desktop session.
+Install FFmpeg on both PCs with Install-FFmpeg.ps1 or run winget install --id Gyan.FFmpeg --exact. Reopen the application. Both executables must use protocol 3.
 
-1. Install an FFmpeg build with `gdigrab` and `libx264`. Put `ffmpeg.exe` on
-   `PATH` on **both** computers. Verify with `ffmpeg -hide_banner -encoders`.
-2. On the host, open PowerShell in the extracted archive directory:
+Host: configure the game executable, choose capture auto (WGC then window) or desktop (visible game region, pauses when focus changes), bind 0.0.0.0, port 47990. Start and copy fingerprint and PIN. For LAN, use the Host's LAN IPv4 shown by ipconfig or Host IPs. For remote, use Tailscale or a reachable public address. The bind address 0.0.0.0 is not a client destination.
 
-   ```powershell
-   .\DesktopRemotePlayHost.exe configure --exe "C:\Apps\Example\Example.exe"
-   .\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
-   ```
+Client: enter actual Host IP, fingerprint, PIN; Test, Pair, Play. Start at 720p30/6 Mbps. To reuse credentials at a different address, enter the same verified fingerprint. CLI: DesktopRemotePlayHost.exe serve --bind 0.0.0.0 --pair --capture auto. Client: DesktopRemotePlayClient.exe pair --host HOST_IP --fingerprint HOST_SHA256 --pin PIN; then DesktopRemotePlayClient.exe play --host HOST_IP --size 720p --fps 30 --mbps 6.
 
-   If the launcher starts a separate game executable, configure both paths:
+LAN: allow inbound TCP 47990 for the Host executable on the private network profile; do not disable Windows Firewall. Client can run Test-NetConnection HOST_IP -Port 47990. WAN direct: requires public routable IP or IPv6, appropriate firewall and router TCP forwarding to Host LAN address. CGNAT may prevent IPv4 forwarding; use Tailscale or ask ISP for public IP. Prefer VPN; direct public exposure has not received a security audit. Never share PIN/token publicly.
 
-   ```powershell
-   .\DesktopRemotePlayHost.exe configure --exe "C:\Games\Launcher\Launcher.exe" --capture-exe "C:\Games\Game\Game.exe"
-   .\DesktopRemotePlayHost.exe serve --bind 192.168.1.20 --pair
-   ```
-
-   Only the launcher is started by the host. The configured game process must
-   open a visible window within 30 seconds. A launcher requiring a manual
-   Play click must be operated on the host before the stream begins.
-
-3. On the client, compare the certificate fingerprint from the host terminal
-   and use the temporary PIN (including leading zeros):
-
-   ```powershell
-   .\DesktopRemotePlayClient.exe pair --host 192.168.1.20 --fingerprint HOST_SHA256_HEX --pin 012345
-   .\DesktopRemotePlayClient.exe play --host 192.168.1.20
-   ```
-
-   Before pairing, you can test TCP/TLS and the pinned host certificate
-   without sending credentials:
-
-   ```powershell
-   .\DesktopRemotePlayClient.exe probe --host 192.168.1.20 --fingerprint HOST_SHA256_HEX
-   ```
-
-   For a remote client, use the host's VPN address instead of its LAN address.
-   A direct public IP requires router TCP port forwarding and is not validated
-   as safe for this pre-release.
-
-Replace the example IP, fingerprint, PIN, and application path. Only allow
-the host's private LAN address through Windows Firewall. Do not forward port
-47990 to the public Internet. The native client viewer opens after pairing.
-
-The Python runtime and application dependencies are bundled in the EXEs.
-FFmpeg is deliberately external. These builds are unsigned; Windows may
-display a publisher warning. Review the repository's source and the
-`SHA256SUMS.txt` file before running them.
-
-CI tests launching the EXEs and configuring an allowed Windows application.
-Actual window capture, network streaming, and input still require validation
-on real Windows desktops. No audio, gamepads, or installed service are included.
+Desktop capture can reveal visible overlapping content; use WGC when possible. Keep the authorized game foreground for input. No audio/gamepad. Actual Windows GPU and WAN behavior require physical testing. CI includes actual FFmpeg H.264 encode, pinned TLS, decode, focus pause/resume on synthetic source.

@@ -30,7 +30,7 @@ def main():
     configure.add_argument("--exe", required=True)
     configure.add_argument("--capture-exe", help="Optional executable whose window to capture after starting the launcher")
     serve = sub.add_parser("serve", help="Start the TLS server")
-    serve.add_argument("--bind", default="127.0.0.1", help="Host IPv4/IPv6 address, or loopback for local tests")
+    serve.add_argument("--bind", default="0.0.0.0", help="Listen on all IPv4 interfaces by default; use a specific IP to restrict access")
     serve.add_argument("--port", type=int, default=47990)
     serve.add_argument("--pair", action="store_true", help="Allow one PIN pairing for 5 minutes")
     serve.add_argument("--capture", choices=("auto", "wgc", "window", "desktop"), default="auto",

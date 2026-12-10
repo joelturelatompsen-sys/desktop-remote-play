@@ -51,13 +51,13 @@ def host_gui():
     cap = field(panel, 2, "Capture executable", config.get("capture_executable", ""))
     for row, var in ((1,exe),(2,cap)):
         button(panel,row,"Browse",lambda v=var: v.set(filedialog.askopenfilename(filetypes=[("Windows executable","*.exe")]) or v.get()),2)
-    addresses = ["127.0.0.1"]
+    addresses = ["0.0.0.0", "127.0.0.1"]
     for interface in psutil.net_if_addrs().values():
         for address in interface:
             if address.family in (2, 23, 10) and "%" not in address.address:
                 addresses.append(address.address)
     tailscale = next((a for a in addresses if a.startswith("100.") and a.split(".")[1].isdigit() and 64 <= int(a.split(".")[1]) <= 127), "127.0.0.1")
-    bind = field(panel,3,"Bind IP",settings.get("bind",tailscale))
+    bind = field(panel,3,"Bind IP",settings.get("bind_v3","0.0.0.0"))
     ttk.Combobox(panel,textvariable=bind,values=list(dict.fromkeys(addresses))).grid(row=3,column=1,sticky="ew",padx=8)
     port = field(panel,4,"Port",settings.get("port",47990))
     mode = field(panel,5,"Capture",settings.get("capture","auto"),("auto","wgc","window","desktop"))
@@ -83,11 +83,16 @@ def host_gui():
             if not 1 <= n <= 65535:
                 raise ValueError("Invalid port")
             cert,key,fp = ensure_identity(directory)
+            if find_ffmpeg() == "ffmpeg":
+                import shutil
+                if not shutil.which("ffmpeg"):
+                    raise RuntimeError("FFmpeg missing. Run Install-FFmpeg.ps1 or install Gyan.FFmpeg")
             save_json(directory/"host.json",{"executable":str(e.resolve()),"capture_executable":str(c.resolve())})
-            save_json(directory/"gui.json",{"bind":bind.get(),"port":n,"capture":mode.get(),"encoder":encoder.get()})
-            server = Server(directory,str(e),bind.get(),n,cert,key,False,capture_executable=str(c),capture_mode=mode.get(),encoder=encoder.get())
+            save_json(directory/"gui.json",{"bind_v3":bind.get(),"port":n,"capture":mode.get(),"encoder":encoder.get()})
+            server = Server(directory,str(e),bind.get(),n,cert,key,True,capture_executable=str(c),capture_mode=mode.get(),encoder=encoder.get())
             state["server"] = server
             fingerprint.set(fp)
+            pin.set(server.pin or "")
             status.set("Starting")
             def run():
                 try:
@@ -140,7 +145,7 @@ def host_gui():
             remaining = max(0,int(server.pin_expires-time.monotonic())) if server.pin else 0
             if not remaining:
                 pin.set("")
-            status.set(("Stopping" if server.shutdown.is_set() else "Listening") +
+            status.set(("Stopping" if server.shutdown.is_set() else server.status) +
                        (" | Client: "+server.active_ip if server.active_ip else " | No client") +
                        (f" | PIN: {remaining}s" if remaining else ""))
         current = tuple(devices.get(0,"end"))
@@ -158,6 +163,7 @@ def host_gui():
     button(panel,10,"Disconnect client",lambda: state["server"].disconnect.set() if state["server"] else None,1)
     button(panel,10,"Revoke device",revoke,2)
     button(panel,11,"Open logs",lambda: os.startfile(str(directory)))
+    button(panel,11,"Host IPs",lambda: messagebox.showinfo("Host IPs", "\\n".join(addresses[1:])),1)
     def close():
         stop()
         if state["thread"] and state["thread"].is_alive():
@@ -170,7 +176,7 @@ def host_gui():
 
 
 def client_gui():
-    from client.main import pair, probe
+    from client.main import pair, probe, resolve_profile
     from argparse import Namespace
     directory = Path.home() / "DesktopRemotePlayClient"
     configure_logging(directory,"client")
@@ -181,8 +187,8 @@ def client_gui():
     fingerprint = field(panel,3,"Fingerprint")
     pin = field(panel,4,"PIN",secret=True)
     size = field(panel,5,"Resolution",settings.get("size","720p"),("480p","720p","1080p","1440p"))
-    fps = field(panel,6,"FPS",settings.get("fps","60"),("30","60","90","120"))
-    mbps = field(panel,7,"Bitrate (Mbps)",settings.get("mbps","10"))
+    fps = field(panel,6,"FPS",settings.get("fps_v3","30"),("30","60","90","120"))
+    mbps = field(panel,7,"Bitrate (Mbps)",settings.get("mbps_v3","6"))
     full = tk.BooleanVar(value=settings.get("fullscreen",False))
     ttk.Checkbutton(panel,text="Start fullscreen",variable=full).grid(row=8,column=1,sticky="w")
     status = tk.StringVar(value="Ready")
@@ -236,14 +242,16 @@ def client_gui():
             return
         try:
             a = args()
-            if f"{a.host}:{a.port}" not in load_json(directory/"clients.json",{}):
+            if not resolve_profile(directory,a.host,a.port,a.fingerprint or None):
                 raise ValueError("Pair first")
             rate = int(mbps.get())
             if not 2 <= rate <= 50:
                 raise ValueError("Bitrate must be 2–50 Mbps")
-            save_json(directory/"gui.json",{"host":a.host,"port":a.port,"size":size.get(),"fps":fps.get(),"mbps":rate,"fullscreen":full.get()})
+            save_json(directory/"gui.json",{"host":a.host,"port":a.port,"size":size.get(),"fps_v3":fps.get(),"mbps_v3":rate,"fullscreen":full.get()})
             command = [sys.executable] if getattr(sys,"frozen",False) else [sys.executable,"-m","client.main"]
             command += ["play","--host",a.host,"--port",str(a.port),"--size",size.get(),"--fps",fps.get(),"--mbps",str(rate)]
+            if a.fingerprint:
+                command += ["--fingerprint",a.fingerprint]
             if full.get():
                 command.append("--fullscreen")
             cancel = Path(tempfile.gettempdir()) / ("drp-"+uuid.uuid4().hex+".stop")

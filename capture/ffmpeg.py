@@ -84,6 +84,7 @@ def start_capture(hwnd, width, height, fps, bitrate, bounds=None, *, backend="wi
     command = [ffmpeg,"-hide_banner","-loglevel","error","-nostdin",*source,
                "-vf",f"scale={width}:{height}:flags=fast_bilinear","-an",
                *arguments(name,fps,bitrate),"-flush_packets","1","-muxdelay","0","-muxpreload","0",
+               "-mpegts_flags","+resend_headers+initial_discontinuity","-pat_period","0.1",
                "-f","mpegts","pipe:1"]
     try:
         process = monitor_stderr(subprocess.Popen(command,stdin=worker.stdout if worker else subprocess.DEVNULL,

@@ -69,7 +69,7 @@ class FrameReader:
 
 
 class Wire:
-    def __init__(self, sock, *, heartbeat=False, idle=35, outgoing=128, incoming=128):
+    def __init__(self, sock, *, heartbeat=False, idle=90, outgoing=128, incoming=128):
         self.sock = sock
         self.heartbeat = heartbeat
         self.idle = idle
@@ -104,12 +104,14 @@ class Wire:
     def _run(self):
         pending = None
         reader = FrameReader()
+        frames = iter(())
+        held = None
         now = last_rx = last_tx = last_beat = time.monotonic()
         try:
             self.sock.setblocking(False)
             while not self.stop.is_set():
                 now = time.monotonic()
-                if now - last_rx > self.idle:
+                if held is None and now - last_rx > self.idle:
                     raise TimeoutError("no incoming session traffic")
                 if pending is None:
                     if self.heartbeat and now - last_beat >= 3:
@@ -130,21 +132,37 @@ class Wire:
                         progress = True
                         last_tx = now
                     except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
-                        if now - last_tx > 10:
+                        if now - last_tx > 30:
                             raise TimeoutError("socket write stalled")
-                try:
-                    data = self.sock.recv(65536)
-                    if not data:
-                        raise EOFError("peer closed")
-                    last_rx = now
+                # Never drop bytes from a compressed stream. Stop reading when
+                # the consumer is behind; TCP propagates bounded backpressure.
+                for _ in range(64):
+                    if held is None:
+                        held = next(frames, None)
+                    if held is None:
+                        break
+                    try:
+                        self.inbox.put_nowait(held)
+                    except queue.Full:
+                        break
+                    held = None
                     progress = True
-                    for item in reader.feed(data):
-                        try:
-                            self.inbox.put_nowait(item)
-                        except queue.Full:
-                            raise BufferError("incoming queue congested; restarting session") from None
-                except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
-                    pass
+                if held is None:
+                    held = next(frames, None)
+                if held is None and not self.inbox.full():
+                    try:
+                        data = self.sock.recv(65536)
+                        if not data:
+                            raise EOFError("peer closed")
+                        last_rx = now
+                        progress = True
+                        frames = reader.feed(data)
+                        # Drain this generator before feeding additional bytes.
+                        held = next(frames, None)
+                    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+                        pass
+                elif held is not None:
+                    last_rx = now
                 if not progress:
                     self.stop.wait(.003)
         except Exception as exc:
