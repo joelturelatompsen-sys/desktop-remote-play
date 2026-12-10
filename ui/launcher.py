@@ -19,16 +19,26 @@ from security.identity import ensure_identity, load_json, save_json
 def shell(title):
     root = tk.Tk()
     root.title(title)
-    root.geometry("850x780")
-    root.minsize(690, 600)
+    root.geometry("850x790")
+    root.minsize(690, 520)
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure("TButton",padding=5)
     style.configure("TLabel",font=("Segoe UI",10))
     style.configure("TEntry",padding=3)
     style.configure("TCombobox",padding=3)
-    panel = ttk.Frame(root, padding=15)
-    panel.pack(fill="both", expand=True)
+    container = ttk.Frame(root)
+    container.pack(fill="both",expand=True)
+    canvas = tk.Canvas(container,highlightthickness=0)
+    scrollbar = ttk.Scrollbar(container,orient="vertical",command=canvas.yview)
+    canvas.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side="right",fill="y")
+    canvas.pack(side="left",fill="both",expand=True)
+    panel = ttk.Frame(canvas,padding=15)
+    window = canvas.create_window((0,0),window=panel,anchor="nw")
+    panel.bind("<Configure>",lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.bind("<Configure>",lambda event: canvas.itemconfigure(window,width=event.width))
+    root.bind("<MouseWheel>",lambda event: canvas.yview_scroll(-int(event.delta/120),"units"))
     panel.columnconfigure(1, weight=1)
     ttk.Label(panel, text=title, font=("Segoe UI", 17, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0,14))
     return root, panel
@@ -48,13 +58,12 @@ def size_key(var):
     return next(k for k,v in LABELS.items() if v == var.get())
 
 def gui_check(role):
-    root,panel = shell("Desktop Remote Play "+role)
-    root.withdraw()
-    var = preset(panel,1,"Resolução","1080p")
-    assert size_key(var) == "1080p"
-    root.update_idletasks()
-    root.destroy()
-    print("Tk GUI smoke test OK: "+role)
+    with tempfile.TemporaryDirectory() as tmp:
+        if role == "host":
+            host_gui(Path(tmp),smoke=True)
+        else:
+            client_gui(Path(tmp),smoke=True)
+    print("Full Tk panel smoke test OK: "+role)
 
 def button(panel, row, text, command, column=0):
     widget = ttk.Button(panel,text=text,command=command)
@@ -62,10 +71,10 @@ def button(panel, row, text, command, column=0):
     return widget
 
 
-def host_gui():
+def host_gui(directory=None,smoke=False):
     import psutil
     from network.server import Server
-    directory = Path.home() / "DesktopRemotePlay"
+    directory = directory or Path.home() / "DesktopRemotePlay"
     configure_logging(directory, "host")
     config = load_json(directory / "host.json", {})
     settings = load_json(directory / "gui.json", {})
@@ -79,8 +88,8 @@ def host_gui():
         for address in interface:
             if address.family in (2, 23, 10) and "%" not in address.address:
                 addresses.append(address.address)
-    tailscale = next((a for a in addresses if a.startswith("100.") and a.split(".")[1].isdigit() and 64 <= int(a.split(".")[1]) <= 127), "127.0.0.1")
-    bind = field(panel,3,"IP de escuta",settings.get("bind_v3","0.0.0.0"))
+    bind = tk.StringVar(value=settings.get("bind_v3","0.0.0.0"))
+    ttk.Label(panel,text="IP de escuta").grid(row=3,column=0,sticky="w")
     ttk.Combobox(panel,textvariable=bind,values=list(dict.fromkeys(addresses))).grid(row=3,column=1,sticky="ew",padx=8)
     port = field(panel,4,"Porta TCP",settings.get("port",47990))
     mode = field(panel,5,"Método de captura",settings.get("capture","auto"),("auto","wgc","window","desktop"))
@@ -98,9 +107,10 @@ def host_gui():
     ttk.Label(panel,textvariable=status,wraplength=600).grid(row=8,column=0,columnspan=3,sticky="w",pady=8)
     state = {"server":None,"thread":None}
     events = queue.Queue()
-    devices = tk.Listbox(panel,height=5,exportselection=False)
+    devices = tk.Listbox(panel,height=3,exportselection=False)
     devices.grid(row=12,column=0,columnspan=3,sticky="nsew",pady=8)
     panel.rowconfigure(12,weight=1)
+    ttk.Label(panel,text="Dispositivos autorizados").grid(row=13,column=0,sticky="w")
 
     def start():
         if state["thread"] and state["thread"].is_alive():
@@ -212,13 +222,18 @@ def host_gui():
             root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
     refresh()
+    if smoke:
+        assert size_key(max_size) == "1080p"
+        root.update_idletasks()
+        root.destroy()
+        return
     root.mainloop()
 
 
-def client_gui():
+def client_gui(directory=None,smoke=False):
     from client.main import pair, probe, resolve_profile
     from argparse import Namespace
-    directory = Path.home() / "DesktopRemotePlayClient"
+    directory = directory or Path.home() / "DesktopRemotePlayClient"
     configure_logging(directory,"client")
     settings = load_json(directory/"gui.json",{})
     root,panel = shell("Desktop Remote Play Client")
@@ -241,6 +256,7 @@ def client_gui():
     events = queue.Queue()
     state = {"worker":None,"viewer":None}
     saved = tk.Listbox(panel,height=6,exportselection=False)
+    ttk.Label(panel,text="Hosts pareados").grid(row=12,column=0,sticky="w")
     saved.grid(row=13,column=0,columnspan=3,sticky="nsew")
     panel.rowconfigure(13,weight=1)
 
@@ -262,7 +278,14 @@ def client_gui():
         n = int(port.get())
         if not host.get().strip() or not 1 <= n <= 65535:
             raise ValueError("Enter host and valid port")
-        return Namespace(host=host.get().strip(),port=n,fingerprint=fingerprint.get().strip(),pin=pin.get(),data=directory)
+        address = host.get().strip()
+        fp = fingerprint.get().strip()
+        if not fp:
+            profile = resolve_profile(directory,address,n)
+            if profile:
+                fp = profile["fingerprint"]
+                fingerprint.set(fp)
+        return Namespace(host=address,port=n,fingerprint=fp,pin=pin.get(),data=directory)
 
     def operation(fn):
         if state["worker"] and state["worker"].is_alive():
@@ -359,4 +382,10 @@ def client_gui():
     root.protocol("WM_DELETE_WINDOW",close)
     reload()
     refresh()
+    if smoke:
+        size.set(LABELS["1080p"])
+        assert size_key(size) == "1080p" and mbps.get() == "12"
+        root.update_idletasks()
+        root.destroy()
+        return
     root.mainloop()

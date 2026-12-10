@@ -362,3 +362,7 @@ class Server:
                     sock.close()
                     continue
                 threading.Thread(target=self._serve_client, args=(sock, address[0], context), daemon=True).start()
+        self.disconnect.set()
+        if self.lock.acquire(timeout=25):
+            self.lock.release()
+        self.status = "Stopped"

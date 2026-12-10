@@ -47,6 +47,11 @@ class Pipeline:
         finally:
             if self.worker:
                 stop_process(self.worker,"wgc")
+            for p in (self.process,self.worker):
+                if p:
+                    for pipe in (p.stdout,p.stdin):
+                        if pipe and not pipe.closed:
+                            pipe.close()
 
 
 def start_capture(hwnd, width, height, fps, bitrate, bounds=None, *, backend="window",
