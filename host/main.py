@@ -13,6 +13,14 @@ from security.identity import ensure_identity, load_json, save_json
 def main():
     if os.name != "nt":
         raise SystemExit("The host currently requires Windows 10/11")
+    if len(sys.argv) > 1 and sys.argv[1] == "capture-check":
+        import inspect
+        import numpy
+        from windows_capture import WindowsCapture
+        if "window_hwnd" not in inspect.signature(WindowsCapture).parameters:
+            raise RuntimeError("Installed WGC library lacks HWND capture support")
+        print("WGC package, native extension and NumPy import OK")
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "capture-worker":
         from capture.wgc_worker import run
         run(*map(int,sys.argv[2:7]),sys.argv[7])
@@ -76,6 +84,13 @@ def main():
         parser.error("captured executable no longer exists; configure again")
     server = Server(args.data, executable, args.bind, args.port, cert, key, args.pair,
                     capture_executable=capture_executable, capture_mode=args.capture, encoder=args.encoder)
+    import socket
+    import psutil
+    print("Host addresses (use the LAN IP on the Client):", flush=True)
+    for name, addresses in psutil.net_if_addrs().items():
+        for address in addresses:
+            if address.family == socket.AF_INET and not address.address.startswith(("127.","169.254.")):
+                print(f"  {name}: {address.address}", flush=True)
     print("Host certificate SHA-256 fingerprint:", fingerprint, flush=True)
     if server.pin:
         print("One-time PIN (valid 5 minutes):", server.pin, flush=True)

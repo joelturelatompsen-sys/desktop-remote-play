@@ -48,6 +48,20 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(queue.Full):
             out.put(JSON, {"type": "input", "action": "key", "down": False})
 
+    def test_slow_consumer_preserves_all_media(self):
+        a,b = socket.socketpair()
+        left,right = Wire(a,outgoing=128).start(),Wire(b,incoming=2).start()
+        try:
+            for n in range(60):
+                left.submit(MEDIA,bytes([n])*16384)
+            time.sleep(.25)
+            self.assertFalse(right.stop.is_set())
+            for n in range(60):
+                self.assertEqual(right.inbox.get(timeout=5),(MEDIA,bytes([n])*16384))
+        finally:
+            left.close()
+            right.close()
+
     def test_full_duplex_and_peer_disconnect(self):
         a, b = socket.socketpair()
         left, right = Wire(a).start(), Wire(b).start()

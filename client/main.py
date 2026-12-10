@@ -14,7 +14,7 @@ import time
 
 from core.protocol import JSON, MEDIA, ProtocolError, parse_json, recv_frame, send_json
 from core.session import Wire, write_all
-from core.diagnostics import configure_logging, stop_process
+from core.diagnostics import configure_logging, stop_process, require_ffmpeg
 from decoder.ffmpeg import start_decoder
 from security.identity import load_json, save_json
 
@@ -504,6 +504,7 @@ def main():
             profile = resolve_profile(args.data, args.host, args.port, args.fingerprint)
             if not profile:
                 parser.error("pair with this host first")
+            require_ffmpeg()
             display(args, profile)
     except TimeoutError:
         parser.exit(1, f"TCP/TLS timeout connecting to {args.host}:{args.port}; check port forwarding, firewall and CGNAT\n")

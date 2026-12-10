@@ -51,6 +51,8 @@ jobs:
         run: |
           & .\dist\DesktopRemotePlayHost.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Host failed to launch' }
+          & .\dist\DesktopRemotePlayHost.exe capture-check
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged WGC native dependency failed to import' }
           & .\dist\DesktopRemotePlayClient.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Client failed to launch' }
           & .\dist\DesktopRemotePlayClient.exe probe --help | Out-Null

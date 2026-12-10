@@ -37,6 +37,7 @@ class Server:
         self.pin_expires = time.monotonic() + 300
         self.lock = threading.Lock()
         self.failures = {}
+        self.pair_failures = []
         self.auth_lock = threading.Lock()
         self.shutdown = threading.Event()
         self.disconnect = threading.Event()
@@ -66,9 +67,14 @@ class Server:
 
     def _allowed(self, ip):
         now = time.monotonic()
-        recent = [t for t in self.failures.get(ip, []) if now - t < 60]
-        self.failures[ip] = recent
-        return len(recent) < 5
+        # Bound per-address state even when exposed to untrusted networks.
+        for address in tuple(self.failures):
+            recent = [t for t in self.failures[address] if now - t < 60]
+            if recent:
+                self.failures[address] = recent
+            else:
+                del self.failures[address]
+        return len(self.failures.get(ip, ())) < 5 and (ip in self.failures or len(self.failures) < 4096)
 
     def _client(self, raw, ip, tls):
         with raw:
@@ -133,8 +139,14 @@ class Server:
                 LOG.exception("Connection from %s closed", ip)
 
     def _pair(self, conn, hello, ip):
+        now = time.monotonic()
+        self.pair_failures = [t for t in self.pair_failures if now-t < 60]
+        if len(self.pair_failures) >= 20:
+            send_json(conn, {"type":"error","code":"auth","message":"Too many pairing attempts; wait one minute"})
+            return
         pin = hello.get("pin")
         if not self.pin or time.monotonic() > self.pin_expires or not isinstance(pin, str) or not hmac.compare_digest(pin, self.pin):
+            self.pair_failures.append(now)
             send_json(conn, {"type": "error", "code": "auth", "message": "Invalid or expired PIN; generate a new PIN on Host"})
             raise PermissionError("pairing denied")
         self.pin = None
@@ -330,6 +342,8 @@ class Server:
         family = socket.AF_INET6 if ":" in self.bind else socket.AF_INET
         with socket.socket(family, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if family == socket.AF_INET6 and self.bind == "::":
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             listener.bind((self.bind, self.port))
             listener.listen(24)
             self.status = "Listening"

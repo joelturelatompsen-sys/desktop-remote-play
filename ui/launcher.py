@@ -11,7 +11,7 @@ import uuid
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from core.diagnostics import configure_logging, find_ffmpeg
+from core.diagnostics import configure_logging, find_ffmpeg, require_ffmpeg
 from security.identity import ensure_identity, load_json, save_json
 
 
@@ -163,7 +163,7 @@ def host_gui():
     button(panel,10,"Disconnect client",lambda: state["server"].disconnect.set() if state["server"] else None,1)
     button(panel,10,"Revoke device",revoke,2)
     button(panel,11,"Open logs",lambda: os.startfile(str(directory)))
-    button(panel,11,"Host IPs",lambda: messagebox.showinfo("Host IPs", "\\n".join(addresses[1:])),1)
+    button(panel,11,"Host IPs",lambda: messagebox.showinfo("Host IPs", "\n".join(addresses[1:])),1)
     def close():
         stop()
         if state["thread"] and state["thread"].is_alive():
@@ -242,6 +242,7 @@ def client_gui():
             return
         try:
             a = args()
+            require_ffmpeg()
             if not resolve_profile(directory,a.host,a.port,a.fingerprint or None):
                 raise ValueError("Pair first")
             rate = int(mbps.get())

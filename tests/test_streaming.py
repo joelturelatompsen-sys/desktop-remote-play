@@ -20,6 +20,21 @@ from security.identity import ensure_identity
 
 class StreamingTests(unittest.TestCase):
     def test_pair_probe_video_pause_resume(self):
+        self.exercise("127.0.0.1", reconnect=True)
+
+    def test_lan_interface_stream(self):
+        # UDP connect selects a local interface without sending any packets.
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            try:
+                sock.connect(("192.0.2.1",9))
+                address = sock.getsockname()[0]
+            except OSError:
+                self.skipTest("No routed IPv4 interface")
+        if address.startswith("127."):
+            self.skipTest("No non-loopback IPv4 interface")
+        self.exercise(address)
+
+    def exercise(self, address, reconnect=False):
         ffmpeg = find_ffmpeg()
         if not (Path(ffmpeg).is_file() or shutil.which(ffmpeg)):
             if os.environ.get("DRP_REQUIRE_STREAM_TEST"):
@@ -32,9 +47,9 @@ class StreamingTests(unittest.TestCase):
             client_dir.mkdir()
             cert,key,fp = ensure_identity(host_dir)
             with socket.socket() as s:
-                s.bind(("127.0.0.1",0))
+                s.bind(("0.0.0.0",0))
                 port = s.getsockname()[1]
-            server = Server(host_dir,"game.exe","127.0.0.1",port,cert,key,True,capture_mode="desktop",encoder="libx264")
+            server = Server(host_dir,"game.exe","0.0.0.0",port,cert,key,True,capture_mode="desktop",encoder="libx264")
             focused = threading.Event()
             focused.set()
             processes = []
@@ -46,7 +61,7 @@ class StreamingTests(unittest.TestCase):
                 p = monitor_stderr(subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0),"synthetic")
                 processes.append(p)
                 return Pipeline(p,None,"libx264","synthetic")
-            args = Namespace(host="127.0.0.1",port=port,fingerprint=fp,pin=server.pin,
+            args = Namespace(host=address,port=port,fingerprint=fp,pin=server.pin,
                              data=client_dir,size="480p",fps=30,mbps=4)
             thread = threading.Thread(target=server.serve,daemon=True)
             player = None
@@ -84,6 +99,11 @@ class StreamingTests(unittest.TestCase):
                     self.assertTrue(wait_for(lambda: player.status=="Streaming" and player.frame is not old),player.status)
                     self.assertEqual(player.reconnects,0)
                     self.assertGreaterEqual(len(processes),2)
+                    if reconnect:
+                        generation = player.generation
+                        server.disconnect.set()
+                        self.assertTrue(wait_for(lambda: player.generation > generation and player.frame is not None and player.status=="Streaming",35),player.status)
+                        self.assertGreaterEqual(player.reconnects,1)
                 finally:
                     if player:
                         player.cancel.set()
