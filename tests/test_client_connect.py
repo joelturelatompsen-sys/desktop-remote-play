@@ -9,13 +9,14 @@ from security.identity import ensure_identity
 
 
 class ClientConnectionTests(unittest.TestCase):
-    def _exercise(self, expected_matches):
+    def _exercise(self, expected_matches, address="127.0.0.1"):
         with tempfile.TemporaryDirectory() as directory:
             cert, key, fingerprint = ensure_identity(directory)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert, key)
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
+            family = socket.AF_INET6 if ":" in address else socket.AF_INET
+            with socket.socket(family, socket.SOCK_STREAM) as listener:
+                listener.bind((address, 0))
                 listener.listen(1)
                 listener.settimeout(5)
                 received = []
@@ -39,11 +40,11 @@ class ClientConnectionTests(unittest.TestCase):
                 thread = threading.Thread(target=serve)
                 thread.start()
                 if expected_matches:
-                    with connect("127.0.0.1", listener.getsockname()[1], fingerprint) as conn:
+                    with connect(address, listener.getsockname()[1], fingerprint) as conn:
                         self.assertEqual(conn.recv(1), b"x")
                 else:
                     with self.assertRaises(ssl.SSLError):
-                        connect("127.0.0.1", listener.getsockname()[1], "0" * 64)
+                        connect(address, listener.getsockname()[1], "0" * 64)
                 thread.join(timeout=6)
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(server_errors, [])
@@ -54,6 +55,11 @@ class ClientConnectionTests(unittest.TestCase):
 
     def test_wrong_host_certificate_is_rejected(self):
         self._exercise(False)
+
+    def test_ipv6_loopback(self):
+        if not socket.has_ipv6:
+            self.skipTest("IPv6 unavailable")
+        self._exercise(True, "::1")
 
 
 if __name__ == "__main__":
