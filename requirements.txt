@@ -7,3 +7,5 @@ windows-capture==2.0.1; sys_platform == "win32"
 numpy>=1.26,<3; sys_platform == "win32"
 
 PyAudioWPatch>=0.2.12.7,<0.3; sys_platform == "win32"
+
+audioop-lts>=0.2.1; python_version >= "3.13"

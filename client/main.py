@@ -149,6 +149,7 @@ class Playback:
                 wire = Wire(conn, heartbeat=True, outgoing=128, incoming=16).start()
                 with self.lock:
                     self.ready = ready
+                    self.ready["audio_status"] = "Aguardando" if ready.get("audio") else "Desativado"
                     self.frame = None
                     self.generation += 1
                     self.wire = wire
@@ -206,6 +207,9 @@ class Playback:
                             if video:
                                 video.close()
                                 video = None
+                            with self.lock:
+                                self.frame = None
+                            self.ready["audio_status"] = "Aguardando" if ready.get("audio") and kind == "stream" else "Desativado"
                             self.status = str(message.get("message", "Starting decoder"))
                             if kind == "stream":
                                 self.ready.update(encoder=message.get("encoder"), capture=message.get("capture"))
@@ -465,6 +469,9 @@ def display(args, profile):
             rect = viewport()
             size = rect.size
             changed = frame is not last_frame or size != last_size
+            if frame is None and last_frame is not None:
+                scaled = None
+                last_frame,last_size = None,size
             if frame is not None and changed:
                 w, h, pixels = frame
                 surface = pygame.image.frombuffer(pixels, (w,h), "RGB")

@@ -55,6 +55,7 @@ class StreamingTests(unittest.TestCase):
             focused.set()
             processes = []
             audio_received = []
+            inputs = []
             class FakeLoopback:
                 device = 'Synthetic audio'
                 def __init__(self,send):
@@ -96,6 +97,8 @@ class StreamingTests(unittest.TestCase):
             with patch.object(server,"_window",return_value=(42,(123,"Test"))), \
                  patch("network.server.target_focused",side_effect=lambda *_: focused.is_set()), \
                  patch("network.server.window_bounds",return_value=(0,0,854,480)), \
+                 patch("network.server.dispatch",side_effect=lambda event,*_: inputs.append(event) or True), \
+                 patch("network.server.release_inputs",side_effect=lambda keys,buttons: (keys.clear(),buttons.clear())), \
                  patch("network.server.Loopback",FakeLoopback), \
                  patch("client.main.Speaker",FakeSpeaker), \
                  patch("network.server.start_capture",side_effect=synthetic):
@@ -116,6 +119,11 @@ class StreamingTests(unittest.TestCase):
                     self.assertEqual(first[:2],(854,480))
                     self.assertGreater(len(set(first[2][::257])),8)
                     self.assertTrue(wait_for(lambda: player.frame is not first,5))
+                    self.assertTrue(wait_for(lambda: player.focused,5))
+                    player.send(action="key",vk=65,down=True)
+                    player.send(action="key",vk=65,down=False)
+                    self.assertTrue(wait_for(lambda: len(inputs)>=2,2),"Input stalled during audio/video")
+                    self.assertEqual([e["down"] for e in inputs[:2]],[True,False])
                     focused.clear()
                     self.assertTrue(wait_for(lambda: player.status.startswith("Paused"),10),player.status)
                     self.assertEqual(player.reconnects,0)
