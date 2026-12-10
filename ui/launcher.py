@@ -18,7 +18,7 @@ from security.identity import ensure_identity, load_json, save_json
 
 def shell(title):
     root = tk.Tk()
-    root.title(title)
+    root.title(title+" — v0.4")
     root.geometry("850x790")
     root.minsize(690, 520)
     style = ttk.Style(root)
@@ -40,7 +40,7 @@ def shell(title):
     canvas.bind("<Configure>",lambda event: canvas.itemconfigure(window,width=event.width))
     root.bind("<MouseWheel>",lambda event: canvas.yview_scroll(-int(event.delta/120),"units"))
     panel.columnconfigure(1, weight=1)
-    ttk.Label(panel, text=title, font=("Segoe UI", 17, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0,14))
+    ttk.Label(panel, text=title+"  |  v0.4", font=("Segoe UI", 17, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0,14))
     return root, panel
 
 
@@ -58,11 +58,15 @@ def size_key(var):
     return next(k for k,v in LABELS.items() if v == var.get())
 
 def gui_check(role):
+    import logging
     with tempfile.TemporaryDirectory() as tmp:
-        if role == "host":
-            host_gui(Path(tmp),smoke=True)
-        else:
-            client_gui(Path(tmp),smoke=True)
+        try:
+            if role == "host":
+                host_gui(Path(tmp),smoke=True)
+            else:
+                client_gui(Path(tmp),smoke=True)
+        finally:
+            logging.shutdown()
     print("Full Tk panel smoke test OK: "+role)
 
 def button(panel, row, text, command, column=0):
@@ -110,7 +114,7 @@ def host_gui(directory=None,smoke=False):
     devices = tk.Listbox(panel,height=3,exportselection=False)
     devices.grid(row=12,column=0,columnspan=3,sticky="nsew",pady=8)
     panel.rowconfigure(12,weight=1)
-    ttk.Label(panel,text="Dispositivos autorizados").grid(row=13,column=0,sticky="w")
+    ttk.Label(panel,text="Dispositivos autorizados (lista acima)").grid(row=13,column=0,sticky="w")
 
     def start():
         if state["thread"] and state["thread"].is_alive():
