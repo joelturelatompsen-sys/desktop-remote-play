@@ -4,6 +4,7 @@ import struct
 
 JSON = 1
 MEDIA = 2
+AUDIO = 3
 MAX_SIZE = 256 * 1024
 
 
@@ -22,14 +23,14 @@ def read_exact(sock, count):
 
 
 def send_frame(sock, kind, payload):
-    if kind not in (JSON, MEDIA) or len(payload) > MAX_SIZE:
+    if kind not in (JSON, MEDIA, AUDIO) or len(payload) > MAX_SIZE:
         raise ProtocolError("invalid outgoing frame")
     sock.sendall(struct.pack("!BI", kind, len(payload)) + payload)
 
 
 def recv_frame(sock):
     kind, size = struct.unpack("!BI", read_exact(sock, 5))
-    if kind not in (JSON, MEDIA) or size > MAX_SIZE:
+    if kind not in (JSON, MEDIA, AUDIO) or size > MAX_SIZE:
         raise ProtocolError("invalid incoming frame")
     return kind, read_exact(sock, size)
 

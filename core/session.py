@@ -8,7 +8,7 @@ import threading
 import time
 import ssl
 
-from core.protocol import JSON, MEDIA, MAX_SIZE, ProtocolError
+from core.protocol import JSON, MEDIA, AUDIO, MAX_SIZE, ProtocolError
 
 LOG = logging.getLogger(__name__)
 
@@ -21,6 +21,12 @@ class Outbox:
 
     def put(self, kind, payload):
         with self.lock:
+            if kind == AUDIO:
+                audio_indices = [i for i,(k,_) in enumerate(self.items) if k == AUDIO]
+                if len(audio_indices) >= 4:
+                    del self.items[audio_indices[0]]
+                if len(self.items) >= self.limit:
+                    return
             if kind == JSON and isinstance(payload, dict) and self.items:
                 last_kind, last = self.items[-1]
                 if (last_kind == JSON and isinstance(last, dict)
@@ -46,7 +52,7 @@ class Outbox:
 def encode(kind, payload):
     if isinstance(payload, dict):
         payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    if kind not in (JSON, MEDIA) or len(payload) > MAX_SIZE:
+    if kind not in (JSON, MEDIA, AUDIO) or len(payload) > MAX_SIZE:
         raise ProtocolError("invalid outgoing frame")
     return struct.pack("!BI", kind, len(payload)) + payload
 
@@ -59,7 +65,7 @@ class FrameReader:
         self.buffer.extend(data)
         while len(self.buffer) >= 5:
             kind, size = struct.unpack_from("!BI", self.buffer)
-            if kind not in (JSON, MEDIA) or size > MAX_SIZE:
+            if kind not in (JSON, MEDIA, AUDIO) or size > MAX_SIZE:
                 raise ProtocolError("invalid incoming frame")
             if len(self.buffer) < size + 5:
                 return
@@ -94,7 +100,7 @@ class Wire:
                 if time.monotonic() >= deadline:
                     self.stop.set()
                     raise BufferError("outgoing queue congested; restarting session")
-                self.stop.wait(.005)
+                self.stop.wait(.001)
         raise EOFError("session closed")
 
     def close(self):
@@ -114,7 +120,7 @@ class Wire:
                 if held is None and now - last_rx > self.idle:
                     raise TimeoutError("no incoming session traffic")
                 if pending is None:
-                    if self.heartbeat and now - last_beat >= 3:
+                    if self.heartbeat and now - last_beat >= 1:
                         item = (JSON, {"type": "heartbeat", "sent": now})
                         last_beat = now
                     else:
@@ -164,7 +170,7 @@ class Wire:
                 elif held is not None:
                     last_rx = now
                 if not progress:
-                    self.stop.wait(.003)
+                    self.stop.wait(.001)
         except Exception as exc:
             self.error = exc
             if not self.stop.is_set():
