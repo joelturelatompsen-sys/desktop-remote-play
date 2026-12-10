@@ -12,7 +12,7 @@ import time
 
 from capture.ffmpeg import start_capture
 from core.protocol import JSON, MEDIA, parse_json, recv_frame, send_frame, send_json, ProtocolError
-from host.windows import dispatch, find_process, find_window, foreground_owned
+from host.windows import dispatch, find_process, find_processes, find_window, foreground_owned
 from security.identity import load_json, save_json, token_digest
 
 LOG = logging.getLogger(__name__)
@@ -34,8 +34,7 @@ class Server:
     def _window(self):
         # A configured launcher is the only program this server starts. The
         # capture path is an explicit second allowlist entry, never executed.
-        pid = find_process(self.capture_executable)
-        if pid is not None:
+        for pid in find_processes(self.capture_executable):
             window = find_window(pid)
             if window:
                 return pid, window
@@ -44,10 +43,10 @@ class Server:
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
         for _ in range(300 if self.capture_executable != self.executable else 100):
-            pid = find_process(self.capture_executable)
-            window = find_window(pid) if pid is not None else None
-            if window:
-                return pid, window
+            for pid in find_processes(self.capture_executable):
+                window = find_window(pid)
+                if window:
+                    return pid, window
             time.sleep(0.1)
         raise RuntimeError("Configured capture executable has no visible window (timeout)")
 
