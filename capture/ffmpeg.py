@@ -3,11 +3,14 @@ import shutil
 import subprocess
 
 
-def start_capture(hwnd, width, height, fps, bitrate):
+def start_capture(hwnd, width, height, fps, bitrate, bounds=None):
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg was not found in PATH")
+    source = (["-offset_x", str(bounds[0]), "-offset_y", str(bounds[1]),
+               "-video_size", f"{bounds[2]}x{bounds[3]}", "-i", "desktop"]
+              if bounds else ["-i", f"hwnd={hwnd}"])
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-               "-f", "gdigrab", "-framerate", str(fps), "-i", f"hwnd={hwnd}",
+               "-f", "gdigrab", "-framerate", str(fps), *source,
                "-vf", f"scale={width}:{height}:flags=fast_bilinear",
                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
                "-bf", "0", "-g", str(fps), "-b:v", str(bitrate),
