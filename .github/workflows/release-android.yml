@@ -1,0 +1,65 @@
+name: Android APK
+on:
+  push:
+    branches: [main, stability-v0.2]
+    paths: ['android/**', '.github/workflows/release-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Android SDK
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify real FFmpeg MPEG-TS demux across fragmented transport
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30 -frames:v 60 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -f mpegts /tmp/test.ts
+          mkdir -p /tmp/demux-test
+          javac -d /tmp/demux-test android/app/src/main/java/com/desktopremoteplay/client/TsDemux.java android/tests/DemuxCheck.java
+          java -cp /tmp/demux-test com.desktopremoteplay.client.DemuxCheck /tmp/test.ts
+      - name: Build Android APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify signed APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/DesktopRemotePlayClient.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/DesktopRemotePlayClient.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DesktopRemotePlayClient.apk | head -15
+          cd dist
+          sha256sum DesktopRemotePlayClient.apk > Android-SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DesktopRemotePlay-Android
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/stability-v0.2' || github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DesktopRemotePlay-Android
+          path: dist
+      - name: Publish signed preview APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="v0.5.1-android-preview-${GITHUB_SHA:0:7}"
+          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "Desktop Remote Play Android $TAG" --notes "Android 10+ client for Windows Host v0.5. Signed debug preview APK, H.264 MediaCodec, PCM audio, pinned TLS and touch keyboard/mouse. Build and MPEG-TS parser tested; physical phone/GPU validation required." || gh release view "$TAG"
+          gh release upload "$TAG" dist/DesktopRemotePlayClient.apk dist/Android-SHA256SUMS.txt --clobber
