@@ -161,6 +161,8 @@ class Server:
             mbps = requested.get("mbps", 10)
             mbps = mbps if type(mbps) is int and 2 <= mbps <= 50 else 10
             bounds = window_bounds(hwnd) if self.capture_mode == "desktop" else None
+            if bounds and not target_focused(pid, hwnd):
+                raise RuntimeError("Focus the authorized game before desktop capture")
             process = start_capture(hwnd, width, height, fps, f"{mbps}M", bounds=bounds)
             send_json(conn, {"type": "ready", "version": 2, "width": width, "height": height,
                              "fps": fps, "title": title, "codec": "h264/mpegts", "encoder": "libx264"})
@@ -196,8 +198,7 @@ class Server:
                         raise RuntimeError("Desktop-region capture paused: authorized window lost focus")
                     if self.capture_mode == "desktop" and window_bounds(hwnd) != bounds:
                         raise RuntimeError("Desktop capture bounds changed")
-                    if now - last_check > 0:
-                        last_check = now
+                    last_check = now
                     if digest not in load_json(self.directory / "devices.json", {}):
                         raise PermissionError("Device revoked")
                 try:

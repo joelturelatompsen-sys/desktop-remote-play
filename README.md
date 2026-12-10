@@ -1,5 +1,7 @@
 # Desktop Remote Play
 
+> **v0.2 preview (protocol 2):** update Host and Client together; existing paired credentials are retained. Double-click either EXE to open its launcher, or use the CLI. Playback automatically reconnects on transient failures and keeps its window open. Default 720p60/10 Mbps; choose --size, --fps and --mbps in play. Ctrl+Alt+M toggles relative mouse, Ctrl+Alt+F fullscreen, Ctrl+Alt+S overlay, Ctrl+F12 closes playback. Logs are in the host/client data directories. Hardware capture and encoder acceleration are not yet validated. Use Tailscale rather than public exposure.
+
 Transmita a janela de um aplicativo Windows para outro computador na mesma
 rede e controle-o com teclado e mouse. **Host** é o PC que executa o
 aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.

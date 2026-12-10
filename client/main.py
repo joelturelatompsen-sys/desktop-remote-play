@@ -115,6 +115,7 @@ class Playback:
             wire = None
             decoder = None
             reader = None
+            guard = None
             stop = threading.Event()
             try:
                 self.status = "Connecting" if not self.reconnects else "Reconnecting"
@@ -169,11 +170,22 @@ class Playback:
 
                 reader = threading.Thread(target=read_frames, name="decoder-frames", daemon=True)
                 reader.start()
+                started = time.monotonic()
                 def watchdog():
+                    previous = None
+                    last_frame_at = started
                     while not stop.wait(.1):
-                        if self.cancel.is_set() or wire.stop.is_set():
+                        current = self.frame
+                        if current is not previous:
+                            previous = current
+                            last_frame_at = time.monotonic()
+                        if self.cancel.is_set() or wire.stop.is_set() or time.monotonic() - last_frame_at > 15:
+                            wire.stop.set()
                             if decoder.poll() is None:
-                                decoder.terminate()
+                                try:
+                                    decoder.terminate()
+                                except OSError:
+                                    pass
                             return
                 guard = threading.Thread(target=watchdog, name="decoder-watchdog", daemon=True)
                 guard.start()
@@ -220,6 +232,8 @@ class Playback:
                 stop_process(decoder, "decoder")
                 if reader:
                     reader.join(timeout=2)
+                if guard:
+                    guard.join(timeout=2)
             if self.cancel.wait(delay):
                 break
             self.reconnects += 1
@@ -274,6 +288,8 @@ def display(args, profile):
             fullscreen = True
             screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         while not session.cancel.is_set():
+            if args.cancel_file and args.cancel_file.exists():
+                break
             if generation != session.generation or not session.focused:
                 if captured or keys or buttons:
                     release()
@@ -385,6 +401,10 @@ def display(args, profile):
 
 
 def main():
+    if len(sys.argv) == 1:
+        from ui.launcher import client_gui
+        client_gui()
+        return
     parser = argparse.ArgumentParser(description="Desktop Remote Play client")
     parser.add_argument("--data", type=Path, default=Path.home() / "DesktopRemotePlayClient")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -402,6 +422,7 @@ def main():
             p.add_argument("--fps", type=int, choices=(30,60,90,120), default=60)
             p.add_argument("--mbps", type=int, choices=range(2,51), metavar="2-50", default=10)
             p.add_argument("--fullscreen", action="store_true")
+            p.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     configure_logging(args.data, 'client')

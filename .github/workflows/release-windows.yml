@@ -2,7 +2,7 @@ name: Windows executables
 
 on:
   push:
-    branches: [main]
+    branches: [main, stability-v0.2]
     paths:
       - '.github/workflows/release-windows.yml'
       - 'host/**'
@@ -15,6 +15,7 @@ on:
       - 'security/**'
       - 'requirements.txt'
       - 'tests/**'
+      - 'ui/**'
   release:
     types: [published]
   workflow_dispatch:
@@ -69,7 +70,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/stability-v0.2')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -85,6 +86,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          if [ -z "$TAG" ]; then
+            TAG="v0.2.0-preview-${GITHUB_SHA:0:7}"
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "Desktop Remote Play $TAG" --notes "Windows CI build and smoke tests passed; real game and Tailscale validation still required."
+          fi
           gh release upload "$TAG" \
             release-assets/DesktopRemotePlayHost.exe \
             release-assets/DesktopRemotePlayClient.exe \

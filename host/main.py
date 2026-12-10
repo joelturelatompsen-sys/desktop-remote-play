@@ -2,6 +2,7 @@
 import argparse
 import logging
 import os
+import sys
 from pathlib import Path
 
 from network.server import Server
@@ -12,6 +13,10 @@ from security.identity import ensure_identity, load_json, save_json
 def main():
     if os.name != "nt":
         raise SystemExit("The host currently requires Windows 10/11")
+    if len(sys.argv) == 1:
+        from ui.launcher import host_gui
+        host_gui()
+        return
     parser = argparse.ArgumentParser(description="Desktop Remote Play host")
     parser.add_argument("--data", type=Path, default=Path.home() / "DesktopRemotePlay")
     sub = parser.add_subparsers(dest="command", required=True)
