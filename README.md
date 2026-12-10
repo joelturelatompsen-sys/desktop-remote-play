@@ -4,7 +4,7 @@ Transmita a janela de um aplicativo Windows para outro computador na mesma
 rede e controle-o com teclado e mouse. **Host** é o PC que executa o
 aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.
 
-> **Pré-release v0.1.5:** os executáveis foram gerados e abriram nos testes
+> **Pré-release v0.1.6:** os executáveis foram gerados e abriram nos testes
 > automatizados em Windows. A transmissão com um aplicativo real ainda não
 > foi validada. Consulte as [limitações](docs/limitations.md).
 
@@ -31,7 +31,7 @@ EXEs, não é necessário instalar Python.
 ## 1. Baixe e extraia
 
 Baixe `DesktopRemotePlay-Windows-x64.zip` nos **Assets** do
-[release v0.1.5](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.5)
+[release v0.1.6](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.6)
 e extraia a pasta nos dois computadores.
 
 | Arquivo | Para que serve |
@@ -112,6 +112,22 @@ No cliente, em outra rede com IPv6:
 Se o prefixo IPv6 mudar, atualize o endereço no host e pareie o cliente
 novamente para o novo endereço. O teste local não confirma que o modem aceita
 conexões IPv6 de entrada; teste o `probe` a partir de outra rede.
+
+### Se jogos DirectX aparecerem brancos
+
+Alguns jogos não entregam a imagem para `gdigrab` ao capturar uma janela por
+HWND. Inicie o Host com `--capture desktop` para capturar a região visível
+da tela ocupada pela janela do jogo:
+
+```powershell
+.\DesktopRemotePlayHost.exe serve --bind IP_DO_HOST --capture desktop
+```
+
+Deixe o jogo visível, preferencialmente em modo janela sem bordas, e não mova
+ou redimensione a janela durante a sessão. A região é calculada ao iniciar
+a transmissão; outras janelas sobrepostas podem aparecer no vídeo. Se o
+próprio FFmpeg não capturar a imagem da área de trabalho, essa opção também
+não resolverá e será necessário um capturador por Windows Graphics Capture.
 
 ## 3. Pareie o cliente
 
