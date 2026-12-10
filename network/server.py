@@ -16,6 +16,7 @@ from core.protocol import JSON, MEDIA, parse_json, recv_frame, send_frame, send_
 from host.windows import dispatch, find_process, find_processes, find_window, foreground_owned, window_bounds
 from core.session import Wire
 from core.diagnostics import stop_process
+from core.quality import negotiate
 from host.windows import release_inputs, target_focused
 from security.identity import load_json, save_json, token_digest
 
@@ -24,12 +25,15 @@ LOG = logging.getLogger(__name__)
 
 class Server:
     def __init__(self, directory, executable, bind, port, cert, key, pairing=False,
-                 capture_executable=None, capture_mode="auto", encoder="auto"):
+                 capture_executable=None, capture_mode="auto", encoder="auto",
+                 max_size="2160p", max_fps=120, max_mbps=50):
         self.directory = Path(directory)
         self.executable = os.path.realpath(executable)
         self.capture_executable = os.path.realpath(capture_executable or executable)
         self.capture_mode = capture_mode
         self.encoder = encoder
+        self.max_size,self.max_fps,self.max_mbps = max_size,max_fps,max_mbps
+        self.stream_info = {}
         self.failed_encoders = set()
         self.bind, self.port = bind, port
         self.cert, self.key = cert, key
@@ -176,16 +180,10 @@ class Server:
             self.status = "Waiting for game window"
             send_json(conn, {"type": "status", "message": self.status})
             pid, (hwnd, title) = self._window()
-            requested = hello.get("quality", {})
-            if not isinstance(requested, dict):
-                requested = {}
-            sizes = {"480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)}
-            size = requested.get("size")
-            width, height = sizes.get(size, (1280, 720)) if isinstance(size, str) else (1280, 720)
-            fps = requested.get("fps", 30)
-            fps = fps if type(fps) is int and fps in (30, 60, 90, 120) else 30
-            mbps = requested.get("mbps", 6)
-            mbps = mbps if type(mbps) is int and 2 <= mbps <= 50 else 6
+            width,height,fps,mbps = negotiate(hello.get("quality"),self.max_size,self.max_fps,self.max_mbps)
+            self.failed_encoders.clear()
+            capture_backend = self.capture_mode
+            self.stream_info = {"width":width,"height":height,"fps":fps,"mbps":mbps,"title":title}
             send_json(conn, {"type": "ready", "version": 3, "width": width, "height": height,
                              "fps": fps, "title": title, "codec": "h264/mpegts"})
             wire = Wire(conn, outgoing=128, incoming=1024).start()
@@ -206,11 +204,11 @@ class Server:
 
             def begin():
                 nonlocal process, media_thread, media_stop, media_done, media_sent, bounds
-                bounds = window_bounds(hwnd) if self.capture_mode == "desktop" else None
+                bounds = window_bounds(hwnd) if capture_backend == "desktop" else None
                 self.status = "Starting capture"
                 wire.submit(JSON, {"type": "status", "message": self.status}, wait=5)
                 process = start_capture(hwnd, width, height, fps, f"{mbps}M", bounds=bounds,
-                                        backend=self.capture_mode, preferred=self.encoder, pid=pid,
+                                        backend=capture_backend, preferred=self.encoder, pid=pid,
                                         excluded=tuple(sorted(self.failed_encoders)))
                 media_stop, media_done, media_sent = threading.Event(), threading.Event(), threading.Event()
                 current, stopping, finished, sent = process, media_stop, media_done, media_sent
@@ -227,13 +225,14 @@ class Server:
                             wire.submit(MEDIA, chunk, wait=20)
                             sent.set()
                     except Exception:
-                        if not stopping.is_set():
+                        if not stopping.is_set() and not wire.stop.is_set():
                             LOG.exception("Capture stream ended")
                     finally:
                         finished.set()
                 media_thread = threading.Thread(target=pump, name="capture-media", daemon=True)
                 media_thread.start()
-                self.status = "Streaming"
+                self.stream_info.update(encoder=current.encoder,capture=current.backend)
+                self.status = "Waiting for first video packet"
 
             focused = None
             paused = False
@@ -250,7 +249,7 @@ class Server:
                             release_inputs(pressed_keys, pressed_buttons)
                         focused = current
                         wire.submit(JSON, {"type": "focus", "active": focused}, wait=5)
-                    if self.capture_mode == "desktop" and (not current or (process and window_bounds(hwnd) != bounds)):
+                    if capture_backend == "desktop" and (not current or (process and window_bounds(hwnd) != bounds)):
                         if process:
                             halt()
                         if not paused:
@@ -260,11 +259,14 @@ class Server:
                     else:
                         if process and media_done.is_set():
                             failed = process.encoder
-                            if failed != "libx264":
+                            component = process.failed_component()
+                            if component == "capture" and self.capture_mode == "auto" and process.backend == "wgc":
+                                capture_backend = "window"
+                            elif component == "encoder" and failed != "libx264":
                                 self.failed_encoders.add(failed)
                             halt()
                             attempts += 1
-                            retry_at = now + min(attempts, 5)
+                            retry_at = now + min(2**min(attempts,5),30)
                             wire.submit(JSON, {"type": "paused", "message": "Capture stopped; restarting"}, wait=5)
                             paused = True
                         if not process and now >= retry_at:
@@ -275,11 +277,12 @@ class Server:
                                 LOG.exception("Capture startup failed")
                                 halt()
                                 attempts += 1
-                                retry_at = now + min(attempts*2, 10)
+                                retry_at = now + (30 if getattr(exc,"winerror",None)==1455 or getattr(exc,"errno",None)==1455 else min(2**min(attempts,5),30))
                                 self.status = "Capture failed: " + str(exc)[:240]
                                 wire.submit(JSON, {"type": "paused", "message": self.status}, wait=5)
                                 paused = True
                         if process and media_sent.is_set():
+                            self.status = "Streaming"
                             attempts = 0
                 if now - last_auth >= 2:
                     last_auth = now
@@ -327,6 +330,7 @@ class Server:
             stop_process(process, "capture")
             if media_thread:
                 media_thread.join(timeout=3)
+            self.stream_info = {}
             self.status = "Listening"
 
     def _serve_client(self, sock, ip, context):

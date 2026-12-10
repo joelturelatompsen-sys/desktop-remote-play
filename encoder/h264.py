@@ -8,7 +8,7 @@ OPTIONS = {
     "h264_amf": ["-usage", "ultralowlatency", "-quality", "speed", "-rc", "cbr"],
     "h264_nvenc": ["-preset", "p1", "-tune", "ull", "-rc", "cbr", "-zerolatency", "1", "-rc-lookahead", "0"],
     "h264_qsv": ["-preset", "veryfast", "-look_ahead", "0", "-async_depth", "1"],
-    "libx264": ["-preset", "ultrafast", "-tune", "zerolatency"],
+    "libx264": ["-preset", "ultrafast", "-tune", "zerolatency", "-threads", "2", "-x264-params", "lookahead_threads=1"],
 }
 
 

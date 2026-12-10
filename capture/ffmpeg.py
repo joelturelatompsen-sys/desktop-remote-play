@@ -8,7 +8,7 @@ import tempfile
 import time
 import uuid
 
-from core.diagnostics import find_ffmpeg, monitor_stderr, stop_process
+from core.diagnostics import find_ffmpeg, monitor_stderr, stop_process, require_capture_memory
 from encoder.h264 import arguments, choose
 
 LOG = logging.getLogger(__name__)
@@ -23,6 +23,11 @@ class Pipeline:
 
     def poll(self):
         return self.process.poll()
+
+    def failed_component(self):
+        if self.worker and self.worker.poll() not in (None,0):
+            return 'capture'
+        return 'encoder' if self.process.poll() not in (None,0) else 'capture'
 
     def terminate(self):
         if self.worker and self.worker.poll() is None:
@@ -46,6 +51,7 @@ class Pipeline:
 
 def start_capture(hwnd, width, height, fps, bitrate, bounds=None, *, backend="window",
                   preferred="libx264", pid=None, excluded=()):
+    require_capture_memory()
     ffmpeg = find_ffmpeg()
     if ffmpeg == "ffmpeg" and not shutil.which(ffmpeg):
         raise RuntimeError("ffmpeg was not found; install it or set DRP_FFMPEG")
@@ -59,7 +65,7 @@ def start_capture(hwnd, width, height, fps, bitrate, bounds=None, *, backend="wi
             command += ["capture-worker",str(hwnd),str(pid),str(width),str(height),str(fps),str(marker)]
             worker = monitor_stderr(subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE,bufsize=0,creationflags=NO_WINDOW),"wgc")
-            deadline = time.monotonic()+8
+            deadline = time.monotonic()+15
             while not marker.exists() and worker.poll() is None and time.monotonic()<deadline:
                 time.sleep(.05)
             if not marker.exists() or worker.poll() is not None:
@@ -82,7 +88,7 @@ def start_capture(hwnd, width, height, fps, bitrate, bounds=None, *, backend="wi
                   if bounds else ["-i",f"hwnd={hwnd}"])
         source = ["-f","gdigrab","-framerate",str(fps),"-draw_mouse","0",*target]
     command = [ffmpeg,"-hide_banner","-loglevel","error","-nostdin",*source,
-               "-vf",f"scale={width}:{height}:flags=fast_bilinear","-an",
+               "-filter_threads","1","-vf",f"scale={width}:{height}:flags=fast_bilinear","-an",
                *arguments(name,fps,bitrate),"-flush_packets","1","-muxdelay","0","-muxpreload","0",
                "-mpegts_flags","+resend_headers+initial_discontinuity","-pat_period","0.1",
                "-f","mpegts","pipe:1"]

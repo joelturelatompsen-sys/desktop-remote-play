@@ -71,3 +71,29 @@ def stop_process(process, role):
         LOG.exception("Could not terminate %s", role)
     finally:
         LOG.info("%s exit code: %s", role, process.poll())
+
+def memory_status():
+    import psutil
+    ram = psutil.virtual_memory()
+    result = {"ram_available":ram.available,"commit_available":None}
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        class Info(ctypes.Structure):
+            _fields_ = [("cb",wintypes.DWORD)] + [(name,ctypes.c_size_t) for name in
+                ("CommitTotal","CommitLimit","CommitPeak","PhysicalTotal","PhysicalAvailable",
+                 "SystemCache","KernelTotal","KernelPaged","KernelNonpaged","PageSize")] + [
+                ("HandleCount",wintypes.DWORD),("ProcessCount",wintypes.DWORD),("ThreadCount",wintypes.DWORD)]
+        info = Info()
+        info.cb = ctypes.sizeof(info)
+        fn = ctypes.WinDLL("psapi").GetPerformanceInfo
+        fn.argtypes = [ctypes.POINTER(Info),wintypes.DWORD]
+        fn.restype = wintypes.BOOL
+        if fn(ctypes.byref(info),info.cb):
+            result["commit_available"] = max(0,info.CommitLimit-info.CommitTotal)*info.PageSize
+    return result
+
+def require_capture_memory():
+    available = memory_status()["commit_available"]
+    if available is not None and available < 256*1024**2:
+        raise OSError(1455,"Low Windows commit headroom; enable or enlarge the page file")
