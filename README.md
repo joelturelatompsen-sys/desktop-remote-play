@@ -4,7 +4,7 @@ Transmita a janela de um aplicativo Windows para outro computador na mesma
 rede e controle-o com teclado e mouse. **Host** é o PC que executa o
 aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.
 
-> **Pré-release v0.1.4:** os executáveis foram gerados e abriram nos testes
+> **Pré-release v0.1.5:** os executáveis foram gerados e abriram nos testes
 > automatizados em Windows. A transmissão com um aplicativo real ainda não
 > foi validada. Consulte as [limitações](docs/limitations.md).
 
@@ -31,7 +31,7 @@ EXEs, não é necessário instalar Python.
 ## 1. Baixe e extraia
 
 Baixe `DesktopRemotePlay-Windows-x64.zip` nos **Assets** do
-[release v0.1.4](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.4)
+[release v0.1.5](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.5)
 e extraia a pasta nos dois computadores.
 
 | Arquivo | Para que serve |
