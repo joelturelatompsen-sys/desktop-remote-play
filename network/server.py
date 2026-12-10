@@ -12,7 +12,7 @@ import time
 
 from capture.ffmpeg import start_capture
 from core.protocol import JSON, MEDIA, parse_json, recv_frame, send_frame, send_json, ProtocolError
-from host.windows import dispatch, find_process, find_processes, find_window, foreground_owned
+from host.windows import dispatch, find_process, find_processes, find_window, foreground_owned, window_bounds
 from security.identity import load_json, save_json, token_digest
 
 LOG = logging.getLogger(__name__)
@@ -20,10 +20,11 @@ LOG = logging.getLogger(__name__)
 
 class Server:
     def __init__(self, directory, executable, bind, port, cert, key, pairing=False,
-                 capture_executable=None):
+                 capture_executable=None, capture_mode="window"):
         self.directory = Path(directory)
         self.executable = os.path.realpath(executable)
         self.capture_executable = os.path.realpath(capture_executable or executable)
+        self.capture_mode = capture_mode
         self.bind, self.port = bind, port
         self.cert, self.key = cert, key
         self.pin = f"{secrets.randbelow(1_000_000):06d}" if pairing else None
@@ -108,7 +109,8 @@ class Server:
     def _session(self, conn):
         pid, (hwnd, title) = self._window()
         width, height, fps, bitrate = 1280, 720, 30, "5M"
-        process = start_capture(hwnd, width, height, fps, bitrate)
+        bounds = window_bounds(hwnd) if self.capture_mode == "desktop" else None
+        process = start_capture(hwnd, width, height, fps, bitrate, bounds=bounds)
         stop = threading.Event()
         pressed_keys = set()
         pressed_buttons = set()
