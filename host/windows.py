@@ -34,15 +34,18 @@ def pid_for_window(hwnd):
 
 
 def find_process(executable):
+    return next(iter(find_processes(executable)), None)
+
+
+def find_processes(executable):
     expected = os.path.normcase(os.path.realpath(executable))
     for process in psutil.process_iter(["exe"]):
         try:
             current = process.info["exe"]
             if current and os.path.normcase(os.path.realpath(current)) == expected:
-                return process.pid
+                yield process.pid
         except (psutil.AccessDenied, psutil.NoSuchProcess):
             continue
-    return None
 
 
 def find_window(pid):
