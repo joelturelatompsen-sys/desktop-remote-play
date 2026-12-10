@@ -4,7 +4,7 @@ Transmita a janela de um aplicativo Windows para outro computador na mesma
 rede e controle-o com teclado e mouse. **Host** é o PC que executa o
 aplicativo; **Client** é o PC que recebe o vídeo e envia os comandos.
 
-> **Pré-release v0.1.3:** os executáveis foram gerados e abriram nos testes
+> **Pré-release v0.1.4:** os executáveis foram gerados e abriram nos testes
 > automatizados em Windows. A transmissão com um aplicativo real ainda não
 > foi validada. Consulte as [limitações](docs/limitations.md).
 
@@ -31,7 +31,7 @@ EXEs, não é necessário instalar Python.
 ## 1. Baixe e extraia
 
 Baixe `DesktopRemotePlay-Windows-x64.zip` nos **Assets** do
-[release v0.1.3](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.3)
+[release v0.1.4](https://github.com/joelturelatompsen-sys/desktop-remote-play/releases/tag/v0.1.4)
 e extraia a pasta nos dois computadores.
 
 | Arquivo | Para que serve |
@@ -86,6 +86,32 @@ processo configurado aparece, com até 30 segundos de espera.
 Quando o Firewall do Windows perguntar, permita acesso apenas em **redes
 privadas**. Sem `--bind`, o host escuta em `127.0.0.1` e outro PC não consegue
 conectar. Não encaminhe a porta `47990` diretamente para a internet.
+
+### Acesso remoto por IPv6
+
+Se o provedor usa CGNAT no IPv4, o host pode escutar em um endereço IPv6
+global do próprio PC. O cliente remoto também precisa de IPv6, e o firewall
+IPv6 do modem e do Windows deve permitir conexões TCP de entrada na porta
+`47990` para o PC host. Use um endereço global estável do PC (`2804:...`),
+não o IPv6 WAN do modem, o temporário ou o endereço local `fe80::`.
+
+No host:
+
+```powershell
+.\DesktopRemotePlayHost.exe serve --bind IPV6_GLOBAL_DO_HOST --pair
+```
+
+No cliente, em outra rede com IPv6:
+
+```powershell
+.\DesktopRemotePlayClient.exe probe --host IPV6_GLOBAL_DO_HOST --fingerprint COLE_AQUI_OS_64_CARACTERES_HEX
+.\DesktopRemotePlayClient.exe pair --host IPV6_GLOBAL_DO_HOST --fingerprint COLE_AQUI_OS_64_CARACTERES_HEX --pin PIN_ATUAL
+.\DesktopRemotePlayClient.exe play --host IPV6_GLOBAL_DO_HOST
+```
+
+Se o prefixo IPv6 mudar, atualize o endereço no host e pareie o cliente
+novamente para o novo endereço. O teste local não confirma que o modem aceita
+conexões IPv6 de entrada; teste o `probe` a partir de outra rede.
 
 ## 3. Pareie o cliente
 
