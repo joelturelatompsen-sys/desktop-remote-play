@@ -43,40 +43,42 @@ jobs:
           python -m unittest discover -s tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Streaming tests failed' }
       - name: Package host
-        run: python -m PyInstaller --clean --noconfirm --onefile --console --paths . --collect-all windows_capture --name DesktopRemotePlayHost host/main.py
+        run: python -m PyInstaller --clean --noconfirm --onedir --console --paths . --collect-all windows_capture --name DesktopRemotePlayHost host/main.py
       - name: Package client
-        run: python -m PyInstaller --clean --noconfirm --onefile --console --paths . --name DesktopRemotePlayClient client/main.py
+        run: python -m PyInstaller --clean --noconfirm --onedir --console --paths . --name DesktopRemotePlayClient client/main.py
       - name: Smoke-test both executables
         shell: pwsh
         run: |
-          & .\dist\DesktopRemotePlayHost.exe --help | Out-Null
+          & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Host failed to launch' }
-          & .\dist\DesktopRemotePlayHost.exe capture-check
+          & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe gui-check
+          if ($LASTEXITCODE -ne 0) { throw 'Host GUI failed' }
+          & .\dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe gui-check
+          if ($LASTEXITCODE -ne 0) { throw 'Client GUI failed' }
+          & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe capture-check
           if ($LASTEXITCODE -ne 0) { throw 'Packaged WGC native dependency failed to import' }
-          & .\dist\DesktopRemotePlayClient.exe --help | Out-Null
+          & .\dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Client failed to launch' }
-          & .\dist\DesktopRemotePlayClient.exe probe --help | Out-Null
+          & .\dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe probe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Client connection probe command failed to launch' }
-          & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" configure --exe "$env:WINDIR\System32\notepad.exe" --capture-exe "$env:WINDIR\System32\notepad.exe"
+          & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" configure --exe "$env:WINDIR\System32\notepad.exe" --capture-exe "$env:WINDIR\System32\notepad.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Host configuration failed' }
-          & .\dist\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" devices
+          & .\dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe --data "$env:RUNNER_TEMP\drp-smoke" devices
           if ($LASTEXITCODE -ne 0) { throw 'Host device listing failed' }
       - name: Prepare distribution
         shell: pwsh
         run: |
           Copy-Item docs\executable.md dist\README-WINDOWS.md
           Copy-Item scripts\Install-FFmpeg.ps1 dist\Install-FFmpeg.ps1
-          Get-FileHash dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe -Algorithm SHA256 |
+          Get-FileHash dist\DesktopRemotePlayHost\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient\DesktopRemotePlayClient.exe -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } |
             Set-Content dist\SHA256SUMS.txt
-          Compress-Archive -Path dist\DesktopRemotePlayHost.exe, dist\DesktopRemotePlayClient.exe, dist\README-WINDOWS.md, dist\Install-FFmpeg.ps1, dist\SHA256SUMS.txt -DestinationPath dist\DesktopRemotePlay-Windows-x64.zip
+          Compress-Archive -Path dist\DesktopRemotePlayHost, dist\DesktopRemotePlayClient, dist\README-WINDOWS.md, dist\Install-FFmpeg.ps1, dist\SHA256SUMS.txt -DestinationPath dist\DesktopRemotePlay-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: DesktopRemotePlay-Windows-x64
           path: |
             dist/DesktopRemotePlay-Windows-x64.zip
-            dist/DesktopRemotePlayHost.exe
-            dist/DesktopRemotePlayClient.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -92,17 +94,16 @@ jobs:
           name: DesktopRemotePlay-Windows-x64
           path: release-assets
       - name: Attach tested executables to release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           if [ -z "$TAG" ]; then
-            TAG="v0.3.0-preview-${GITHUB_SHA:0:7}"
+            TAG="v0.4.0-preview-${GITHUB_SHA:0:7}"
             gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "Desktop Remote Play $TAG" --notes "Windows CI build, actual TLS video integration and smoke tests passed; real GPU and WAN validation still required."
           fi
           gh release upload "$TAG" \
-            release-assets/DesktopRemotePlayHost.exe \
-            release-assets/DesktopRemotePlayClient.exe \
             release-assets/DesktopRemotePlay-Windows-x64.zip \
             release-assets/SHA256SUMS.txt --clobber

@@ -1,13 +1,13 @@
-# Desktop Remote Play 0.3 - Windows x64
+# Desktop Remote Play 0.4 — Windows x64
 
-Install FFmpeg on both PCs with Install-FFmpeg.ps1 or run winget install --id Gyan.FFmpeg --exact. Reopen the application. Both executables must use protocol 3.
+Extraia o ZIP inteiro. Execute DesktopRemotePlayHost/DesktopRemotePlayHost.exe no PC do jogo e DesktopRemotePlayClient/DesktopRemotePlayClient.exe no notebook, sem argumentos. Mantenha as pastas _internal ao lado dos executáveis. A distribuição onedir evita a extração repetida do runtime em cada processo; não contorna políticas WDAC.
 
-Host: configure the game executable, choose capture auto (WGC then window) or desktop (visible game region, pauses when focus changes), bind 0.0.0.0, port 47990. Start and copy fingerprint and PIN. For LAN, use the Host's LAN IPv4 shown by ipconfig or Host IPs. For remote, use Tailscale or a reachable public address. The bind address 0.0.0.0 is not a client destination.
+Instale FFmpeg em ambos com Install-FFmpeg.ps1 (ou winget install --id Gyan.FFmpeg --exact). No Host escolha o executável do jogo, IP 0.0.0.0, porta 47990, captura auto, encoder auto ou h264_amf. Inicie e copie IP LAN, fingerprint e PIN. No Client preencha os dados, teste, pareie e jogue. Qualidade: 854x480 SD, 1280x720 HD, 1920x1080 Full HD, 2560x1440 QHD, 3840x2160 4K. FPS e bitrate configuráveis. Host pode limitar a qualidade. Alterações valem na próxima sessão.
 
-Client: enter actual Host IP, fingerprint, PIN; Test, Pair, Play. Start at 720p30/6 Mbps. To reuse credentials at a different address, enter the same verified fingerprint. CLI: DesktopRemotePlayHost.exe serve --bind 0.0.0.0 --pair --capture auto. Client: DesktopRemotePlayClient.exe pair --host HOST_IP --fingerprint HOST_SHA256 --pin PIN; then DesktopRemotePlayClient.exe play --host HOST_IP --size 720p --fps 30 --mbps 6.
+Se WGC falhar, auto tenta captura HWND GDI. Para DirectX 12, se GDI mostrar branco, selecione desktop explicitamente e mantenha o jogo em primeiro plano. Captura desktop pode incluir conteúdo sobreposto. Não há garantia de compatibilidade com todos os jogos.
 
-LAN: allow inbound TCP 47990 for the Host executable on the private network profile; do not disable Windows Firewall. Client can run Test-NetConnection HOST_IP -Port 47990. WAN direct: requires public routable IP or IPv6, appropriate firewall and router TCP forwarding to Host LAN address. CGNAT may prevent IPv4 forwarding; use Tailscale or ask ISP for public IP. Prefer VPN; direct public exposure has not received a security audit. Never share PIN/token publicly.
+WinError 1455: verifique memória comprometida e arquivo de paginação em sysdm.cpl > Avançado > Desempenho > Avançado > Memória virtual. Prefira gerenciamento automático e espaço livre em disco. O Host mostra RAM e commit disponíveis e desacelera tentativas de captura quando há falta de memória.
 
-Desktop capture can reveal visible overlapping content; use WGC when possible. Keep the authorized game foreground for input. No audio/gamepad. Actual Windows GPU and WAN behavior require physical testing. CI includes actual FFmpeg H.264 encode, pinned TLS, decode, focus pause/resume on synthetic source.
+LAN: IP local do Host, TCP 47990. Internet: VPN recomendada; IPv4 público direto exige encaminhamento TCP e firewall autorizado; CGNAT pode impedir. Não desative o firewall. WDAC exige autorização do administrador ou assinatura aceita; esta build não é assinada.
 
-The packaged Host also supports capture-check to verify the WGC native extension imports. For LAN firewall setup (elevated PowerShell in the extracted folder): New-NetFirewallRule -DisplayName 'Desktop Remote Play LAN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 47990 -Program (Resolve-Path .\DesktopRemotePlayHost.exe).Path -Profile Private -RemoteAddress LocalSubnet. For WAN prefer VPN or explicitly scope the inbound rule to the remote client's public IP. Do not expose without understanding the risk.
+Ctrl+Alt+M mouse relativo, Ctrl+Alt+F tela cheia, Ctrl+Alt+S estatísticas, Ctrl+F12 sair. Protocolo 3, sem áudio/gamepad. Testes CI não substituem teste real com GPU e jogo.

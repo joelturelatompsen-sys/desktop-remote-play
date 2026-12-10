@@ -27,7 +27,11 @@ def main():
         return
     from host.windows import enable_dpi
     enable_dpi()
-    if len(sys.argv) == 1:
+    if len(sys.argv) > 1 and sys.argv[1] == "gui-check":
+        from ui.launcher import gui_check
+        gui_check("host")
+        return
+    if len(sys.argv) == 1 or sys.argv[1:] == ["gui"]:
         from ui.launcher import host_gui
         host_gui()
         return

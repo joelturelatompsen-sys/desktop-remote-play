@@ -14,6 +14,7 @@ import time
 
 from core.protocol import JSON, MEDIA, ProtocolError, parse_json, recv_frame, send_json
 from core.session import Wire, write_all
+from core.quality import SIZES
 from core.diagnostics import configure_logging, stop_process, require_ffmpeg
 from decoder.ffmpeg import start_decoder
 from security.identity import load_json, save_json
@@ -309,13 +310,14 @@ def display(args, profile):
     keys, buttons = set(), set()
     captured = False
     fullscreen = False
-    stats = False
+    stats = getattr(args,"stats",False)
     window_size = (1280, 720)
     last_frame = None
     scaled = None
     last_size = None
     generation = -1
     local_focus = True
+    next_status = 0
 
     def release():
         nonlocal captured
@@ -344,6 +346,12 @@ def display(args, profile):
             fullscreen = True
             screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         while not session.cancel.is_set():
+            if getattr(args,"status_file",None) and time.monotonic() >= next_status:
+                try:
+                    save_json(args.status_file,{"status":session.status,"ready":dict(session.ready),"rtt":session.rtt,"reconnects":session.reconnects})
+                except OSError:
+                    pass
+                next_status = time.monotonic()+.5
             if args.cancel_file and args.cancel_file.exists():
                 break
             if generation != session.generation or not session.focused:
@@ -469,7 +477,11 @@ def resolve_profile(directory, host, port, fingerprint=None):
 
 
 def main():
-    if len(sys.argv) == 1:
+    if len(sys.argv) > 1 and sys.argv[1] == "gui-check":
+        from ui.launcher import gui_check
+        gui_check("client")
+        return
+    if len(sys.argv) == 1 or sys.argv[1:] == ["gui"]:
         from ui.launcher import client_gui
         client_gui()
         return
@@ -486,11 +498,13 @@ def main():
         elif command == "probe":
             p.add_argument("--fingerprint", required=True)
         else:
-            p.add_argument("--size", choices=("480p", "720p", "1080p", "1440p"), default="720p")
+            p.add_argument("--size", choices=tuple(SIZES), default="720p")
             p.add_argument("--fps", type=int, choices=(30,60,90,120), default=30)
             p.add_argument("--mbps", type=int, choices=range(2,51), metavar="2-50", default=6)
             p.add_argument("--fingerprint", help="Reuse a paired host by its verified certificate fingerprint")
             p.add_argument("--fullscreen", action="store_true")
+            p.add_argument("--stats", action="store_true")
+            p.add_argument("--status-file", type=Path, help=argparse.SUPPRESS)
             p.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
