@@ -35,7 +35,7 @@ def connect(host, port, fingerprint):
         if not hmac.compare_digest(actual, expected):
             conn.close()
             raise ssl.SSLError("Host fingerprint mismatch; no credentials were sent")
-        conn.settimeout(45)
+        conn.settimeout(75)
         return conn
     except BaseException:
         raw.close()
@@ -383,6 +383,7 @@ def display(args, profile):
                 if stats:
                     lines += [f"RTT: {rtt} | reconnects: {session.reconnects}",
                               f"{session.ready.get('width','?')}x{session.ready.get('height','?')} | target FPS {session.ready.get('fps','?')}",
+                              f"Encoder: {session.ready.get('encoder','N/D')} | capture: {session.ready.get('capture','N/D')}",
                               "Ctrl+Alt+M mouse | Ctrl+Alt+F fullscreen | Ctrl+F12 exit"]
                 for index, line in enumerate(lines):
                     text = font.render(line[:140], True, (255,255,255), (20,20,20))

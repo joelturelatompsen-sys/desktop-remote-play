@@ -24,11 +24,13 @@ LOG = logging.getLogger(__name__)
 
 class Server:
     def __init__(self, directory, executable, bind, port, cert, key, pairing=False,
-                 capture_executable=None, capture_mode="window"):
+                 capture_executable=None, capture_mode="auto", encoder="auto"):
         self.directory = Path(directory)
         self.executable = os.path.realpath(executable)
         self.capture_executable = os.path.realpath(capture_executable or executable)
         self.capture_mode = capture_mode
+        self.encoder = encoder
+        self.failed_encoders = set()
         self.bind, self.port = bind, port
         self.cert, self.key = cert, key
         self.pin = f"{secrets.randbelow(1_000_000):06d}" if pairing else None
@@ -163,22 +165,28 @@ class Server:
             bounds = window_bounds(hwnd) if self.capture_mode == "desktop" else None
             if bounds and not target_focused(pid, hwnd):
                 raise RuntimeError("Focus the authorized game before desktop capture")
-            process = start_capture(hwnd, width, height, fps, f"{mbps}M", bounds=bounds)
+            process = start_capture(hwnd, width, height, fps, f"{mbps}M", bounds=bounds,
+                                    backend=self.capture_mode, preferred=self.encoder, pid=pid,
+                                    excluded=tuple(sorted(self.failed_encoders)))
             send_json(conn, {"type": "ready", "version": 2, "width": width, "height": height,
-                             "fps": fps, "title": title, "codec": "h264/mpegts", "encoder": "libx264"})
+                             "fps": fps, "title": title, "codec": "h264/mpegts", "encoder": process.encoder, "capture": process.backend})
             wire = Wire(conn, outgoing=16, incoming=1024).start()
 
             def media_writer():
+                sent = False
                 try:
                     while not stop.is_set() and not wire.stop.is_set():
                         chunk = process.stdout.read(16384)
                         if not chunk:
                             raise EOFError("capture process ended")
                         wire.submit(MEDIA, chunk, wait=1)
+                        sent = True
                 except Exception:
                     if not stop.is_set():
                         LOG.exception("Capture stream ended")
                 finally:
+                    if not sent and process.poll() not in (None,0) and process.encoder != "libx264":
+                        self.failed_encoders.add(process.encoder)
                     stop.set()
 
             thread = threading.Thread(target=media_writer, name="capture-media", daemon=True)

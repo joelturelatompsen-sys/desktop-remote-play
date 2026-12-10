@@ -31,6 +31,15 @@ if user32:
     user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
 
 
+def enable_dpi():
+    if user32:
+        try:
+            user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except AttributeError:
+            user32.SetProcessDPIAware()
+
+
 def pid_for_window(hwnd):
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -135,12 +144,13 @@ def release_inputs(keys, buttons):
 
 def window_bounds(hwnd):
     rect = wintypes.RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+    point = wintypes.POINT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)) or not user32.ClientToScreen(hwnd, ctypes.byref(point)):
         raise OSError("Cannot determine capture window bounds")
     width, height = rect.right - rect.left, rect.bottom - rect.top
     if width < 1 or height < 1:
         raise ValueError("Capture window is minimized or has no visible area")
-    return rect.left, rect.top, width, height
+    return point.x, point.y, width, height
 
 
 def dispatch(event, pid, hwnd):

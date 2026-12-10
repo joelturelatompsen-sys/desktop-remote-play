@@ -12,4 +12,4 @@ def start_decoder():
                              "-analyzeduration", "0", "-f", "mpegts", "-i", "pipe:0", "-an",
                              "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, bufsize=0), "decoder")
+                            stderr=subprocess.PIPE, bufsize=0, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)), "decoder")

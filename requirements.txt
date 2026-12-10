@@ -1,3 +1,5 @@
 cryptography>=43,<47
 psutil>=6,<9
 pygame>=2.6,<3
+
+windows-capture==2.0.1; sys_platform == "win32"

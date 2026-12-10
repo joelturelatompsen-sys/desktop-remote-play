@@ -13,6 +13,12 @@ from security.identity import ensure_identity, load_json, save_json
 def main():
     if os.name != "nt":
         raise SystemExit("The host currently requires Windows 10/11")
+    if len(sys.argv) > 1 and sys.argv[1] == "capture-worker":
+        from capture.wgc_worker import run
+        run(*map(int,sys.argv[2:7]),sys.argv[7])
+        return
+    from host.windows import enable_dpi
+    enable_dpi()
     if len(sys.argv) == 1:
         from ui.launcher import host_gui
         host_gui()
@@ -27,8 +33,9 @@ def main():
     serve.add_argument("--bind", default="127.0.0.1", help="Host IPv4/IPv6 address, or loopback for local tests")
     serve.add_argument("--port", type=int, default=47990)
     serve.add_argument("--pair", action="store_true", help="Allow one PIN pairing for 5 minutes")
-    serve.add_argument("--capture", choices=("window", "desktop"), default="window",
+    serve.add_argument("--capture", choices=("auto", "wgc", "window", "desktop"), default="auto",
                        help="Capture the window or its visible desktop region (for games that render white with GDI window capture)")
+    serve.add_argument("--encoder", choices=("auto","h264_amf","h264_nvenc","h264_qsv","libx264"), default="auto")
     sub.add_parser("devices", help="List authorized device identifiers")
     revoke = sub.add_parser("revoke", help="Revoke an authorized device")
     revoke.add_argument("digest", help="SHA-256 device identifier from devices command")
@@ -68,7 +75,7 @@ def main():
     if not os.path.isfile(capture_executable):
         parser.error("captured executable no longer exists; configure again")
     server = Server(args.data, executable, args.bind, args.port, cert, key, args.pair,
-                    capture_executable=capture_executable, capture_mode=args.capture)
+                    capture_executable=capture_executable, capture_mode=args.capture, encoder=args.encoder)
     print("Host certificate SHA-256 fingerprint:", fingerprint, flush=True)
     if server.pin:
         print("One-time PIN (valid 5 minutes):", server.pin, flush=True)
