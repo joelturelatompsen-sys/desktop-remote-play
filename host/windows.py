@@ -12,6 +12,8 @@ if user32:
     user32.WindowFromPoint.restype = wintypes.HWND
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.GetClientRect.restype = wintypes.BOOL
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowRect.restype = wintypes.BOOL
     user32.ClientToScreen.restype = wintypes.BOOL
     user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -68,6 +70,16 @@ def find_window(pid):
 def foreground_owned(pid):
     hwnd = user32.GetForegroundWindow()
     return hwnd != 0 and pid_for_window(hwnd) == pid
+
+
+def window_bounds(hwnd):
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        raise OSError("Cannot determine capture window bounds")
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    if width < 1 or height < 1:
+        raise ValueError("Capture window is minimized or has no visible area")
+    return rect.left, rect.top, width, height
 
 
 def dispatch(event, pid, hwnd):
