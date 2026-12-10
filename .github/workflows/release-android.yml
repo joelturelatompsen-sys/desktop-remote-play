@@ -18,6 +18,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
       - name: Android SDK
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
@@ -36,7 +37,7 @@ jobs:
           mkdir -p dist
           cp android/app/build/outputs/apk/debug/app-debug.apk dist/DesktopRemotePlayClient.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/DesktopRemotePlayClient.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DesktopRemotePlayClient.apk | head -15
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DesktopRemotePlayClient.apk | sed -n '1,15p'
           cd dist
           sha256sum DesktopRemotePlayClient.apk > Android-SHA256SUMS.txt
       - uses: actions/upload-artifact@v4

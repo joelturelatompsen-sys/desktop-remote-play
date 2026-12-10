@@ -80,6 +80,7 @@ final class RemoteSession implements AutoCloseable {
             try{
                 listener.status(fails==0?"Conectando…":"Reconectando…");
                 w=new Wire(options.host,options.port,options.fp);
+                wire=w;
                 if(stopped)break;
                 int rate=Math.max(2,options.mbps/(1<<Math.min(fails,2)));
                 w.send(json("type","auth","version",3,"token",options.token,"audio",options.audio,

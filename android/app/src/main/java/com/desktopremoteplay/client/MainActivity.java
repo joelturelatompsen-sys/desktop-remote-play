@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.view.*;
 import android.widget.*;
 import android.text.InputType;
@@ -43,6 +45,7 @@ public final class MainActivity extends Activity {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         getWindow().getDecorView().setSystemUiVisibility(0);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff111827);
+        scroll.setOnApplyWindowInsetsListener((v,insets)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(i.left,i.top,i.right,i.bottom);}else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(24),dp(20),dp(24));scroll.addView(panel);
         TextView title=label("Desktop Remote Play",25);title.setTypeface(null,Typeface.BOLD);panel.addView(title);
         TextView sub=label("ANDROID · v0.5.1 preview",13);sub.setTextColor(0xff9ca3af);panel.addView(sub);
@@ -177,10 +180,20 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(w),dp(h),gravity);if((gravity&Gravity.HORIZONTAL_GRAVITY_MASK)==Gravity.RIGHT)p.rightMargin=dp(x);else p.leftMargin=dp(x);
         if((gravity&Gravity.VERTICAL_GRAVITY_MASK)==Gravity.BOTTOM)p.bottomMargin=dp(y);else p.topMargin=dp(y);controlLayer.addView(b,p);
     }
+    private void updateJoystick(float x,float y){
+        Set<Integer> next=new HashSet<>();if(x<-.28f)next.add(65);if(x>.28f)next.add(68);if(y<-.28f)next.add(87);if(y>.28f)next.add(83);
+        for(int k:new HashSet<>(joystick))if(!next.contains(k))key(k,false);
+        for(int k:next)if(!joystick.contains(k))key(k,true);joystick.clear();joystick.addAll(next);
+    }
+    private final class VirtualStick extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);private float x=0,y=0;
+        VirtualStick(){super(MainActivity.this);setContentDescription("Analógico de movimento WASD");}
+        protected void onDraw(Canvas canvas){float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*.94f;paint.setColor(0x80203040);canvas.drawCircle(cx,cy,r,paint);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));paint.setColor(0xb0ffffff);canvas.drawCircle(cx,cy,r,paint);paint.setStyle(Paint.Style.FILL);paint.setColor(0xbbc5d4e5);canvas.drawCircle(cx+x*r*.60f,cy+y*r*.60f,r*.36f,paint);}
+        public boolean onTouchEvent(MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;updateJoystick(0,0);}else if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){float r=Math.min(getWidth(),getHeight())/2f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}updateJoystick(x,y);}invalidate();return true;}
+    }
     private void buildControls(){
         int left=Gravity.BOTTOM|Gravity.LEFT,right=Gravity.BOTTOM|Gravity.RIGHT;
-        place(touchButton("W",87,0),left,60,110,52,48);place(touchButton("A",65,0),left,4,60,52,48);
-        place(touchButton("S",83,0),left,60,60,52,48);place(touchButton("D",68,0),left,116,60,52,48);
+        FrameLayout.LayoutParams stick=new FrameLayout.LayoutParams(dp(144),dp(144),left);stick.leftMargin=dp(12);stick.bottomMargin=dp(58);controlLayer.addView(new VirtualStick(),stick);
         place(touchButton("SHIFT",16,0),left,4,6,80,48);place(touchButton("CTRL",17,0),left,88,6,80,48);
         place(touchButton("E",69,0),right,60,110,52,48);place(touchButton("F",70,0),right,4,60,52,48);
         place(touchButton("PULAR",32,0),right,60,60,62,48);place(touchButton("R",82,0),right,128,60,48,48);
@@ -219,9 +232,7 @@ public final class MainActivity extends Activity {
     @Override public boolean onGenericMotionEvent(MotionEvent e){
         if(playing&&(e.getSource()&InputDevice.SOURCE_JOYSTICK)==InputDevice.SOURCE_JOYSTICK&&e.getAction()==MotionEvent.ACTION_MOVE){
             if(!controlFocus)return true;float x=e.getAxisValue(MotionEvent.AXIS_X),y=e.getAxisValue(MotionEvent.AXIS_Y);
-            Set<Integer> next=new HashSet<>();if(x<-.3f)next.add(65);if(x>.3f)next.add(68);if(y<-.3f)next.add(87);if(y>.3f)next.add(83);
-            for(int k:new HashSet<>(joystick))if(!next.contains(k))key(k,false);
-            for(int k:next)if(!joystick.contains(k))key(k,true);joystick.clear();joystick.addAll(next);
+            updateJoystick(x,y);
             float rx=e.getAxisValue(MotionEvent.AXIS_Z),ry=e.getAxisValue(MotionEvent.AXIS_RZ);
             relative(Math.abs(rx)>.2f?rx*14:0,Math.abs(ry)>.2f?ry*14:0);return true;
         }return super.onGenericMotionEvent(e);
