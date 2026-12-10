@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from network.server import Server
+from core.diagnostics import configure_logging
 from security.identity import ensure_identity, load_json, save_json
 
 
@@ -57,7 +58,7 @@ def main():
     if not executable or not os.path.isfile(executable):
         parser.error("configure an executable first")
     cert, key, fingerprint = ensure_identity(args.data)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    configure_logging(args.data, "host")
     capture_executable = load_json(config_path, {}).get("capture_executable", executable)
     if not os.path.isfile(capture_executable):
         parser.error("captured executable no longer exists; configure again")

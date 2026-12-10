@@ -24,6 +24,8 @@ if user32:
     user32.GetWindowTextW.restype = ctypes.c_int
     user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
     user32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wintypes.DWORD, ctypes.c_size_t]
     user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
@@ -72,6 +74,65 @@ def foreground_owned(pid):
     return hwnd != 0 and pid_for_window(hwnd) == pid
 
 
+def target_focused(pid, hwnd):
+    return bool(user32 and user32.IsWindow(hwnd) and not user32.IsIconic(hwnd)
+                and pid_for_window(hwnd) == pid and foreground_owned(pid))
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("data",)
+    _fields_ = [("type", wintypes.DWORD), ("data", INPUT_UNION)]
+
+
+if user32:
+    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+    user32.SendInput.restype = wintypes.UINT
+
+
+def mouse(flags, dx=0, dy=0, data=0):
+    value = INPUT(type=0)
+    value.mi = MOUSEINPUT(dx, dy, data & 0xffffffff, flags, 0, 0)
+    return user32.SendInput(1, ctypes.byref(value), ctypes.sizeof(value)) == 1
+
+
+def key(code, down):
+    value = INPUT(type=1)
+    extended = code in (0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x6F, 0x90, 0xA3, 0xA5)
+    value.ki = KEYBDINPUT(code, 0, (0 if down else 2) | int(extended), 0, 0)
+    return user32.SendInput(1, ctypes.byref(value), ctypes.sizeof(value)) == 1
+
+
+BUTTONS = {1: (2, 4, 0), 2: (0x20, 0x40, 0), 3: (8, 16, 0),
+           6: (0x80, 0x100, 1), 7: (0x80, 0x100, 2)}
+
+
+def release_inputs(keys, buttons):
+    # Only release input previously injected by this session. Never move cursor.
+    for code in tuple(keys):
+        if key(code, False):
+            keys.discard(code)
+    for button in tuple(buttons):
+        _, up, data = BUTTONS[button]
+        if mouse(up, data=data):
+            buttons.discard(button)
+
+
 def window_bounds(hwnd):
     rect = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
@@ -83,7 +144,7 @@ def window_bounds(hwnd):
 
 
 def dispatch(event, pid, hwnd):
-    if not foreground_owned(pid):
+    if not target_focused(pid, hwnd):
         return False
     action = event.get("action")
     if action == "key":
@@ -91,8 +152,29 @@ def dispatch(event, pid, hwnd):
         down = event.get("down")
         if type(code) is not int or not 0 <= code <= 255 or type(down) is not bool:
             return False
-        user32.keybd_event(code, 0, 0 if down else 2, 0)
-        return True
+        return key(code, down)
+    if action == 'relative':
+        dx, dy = event.get('dx'), event.get('dy')
+        if type(dx) is not int or type(dy) is not int or abs(dx) > 32767 or abs(dy) > 32767:
+            return False
+        return mouse(1, dx, dy)
+    if action == 'button' and 'x' not in event and 'y' not in event:
+        button, down = event.get('button'), event.get('down')
+        if type(button) is not int or button not in BUTTONS or type(down) is not bool:
+            return False
+        point = wintypes.POINT()
+        if down and (not user32.GetCursorPos(ctypes.byref(point)) or pid_for_window(user32.WindowFromPoint(point)) != pid):
+            return False
+        press, release, data = BUTTONS[button]
+        return mouse(press if down else release, data=data)
+    if action == 'relative_scroll':
+        dx, dy = event.get('dx'), event.get('dy')
+        if type(dx) is not int or type(dy) is not int or abs(dx) > 10 or abs(dy) > 10:
+            return False
+        point = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(point)) or pid_for_window(user32.WindowFromPoint(point)) != pid:
+            return False
+        return (not dy or mouse(0x800, data=dy*120)) and (not dx or mouse(0x1000, data=dx*120))
     if action in ("move", "button", "scroll"):
         x, y = event.get("x"), event.get("y")
         if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
@@ -114,14 +196,17 @@ def dispatch(event, pid, hwnd):
         user32.SetCursorPos(point.x, point.y)
         if action == "button":
             button, down = event.get("button"), event.get("down")
-            flags = {1: (0x0002, 0x0004), 2: (0x0020, 0x0040), 3: (0x0008, 0x0010)}
+            flags = BUTTONS
             if type(button) is not int or button not in flags or type(down) is not bool:
                 return False
-            user32.mouse_event(flags[button][0 if down else 1], 0, 0, 0, 0)
+            return mouse(flags[button][0 if down else 1], data=flags[button][2])
         elif action == "scroll":
             delta = event.get("delta")
             if type(delta) is not int or not -10 <= delta <= 10:
                 return False
-            user32.mouse_event(0x0800, 0, 0, delta * 120 & 0xffffffff, 0)
+            horizontal = event.get('horizontal', 0)
+            if type(horizontal) is not int or abs(horizontal) > 10:
+                return False
+            return (not delta or mouse(0x0800, data=delta*120)) and (not horizontal or mouse(0x1000, data=horizontal*120))
         return True
     return False
